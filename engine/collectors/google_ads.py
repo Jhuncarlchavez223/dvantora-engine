@@ -125,3 +125,54 @@ def fetch_keywords_metrics(
             )
         )
     return results
+
+
+def fetch_monthly_searches(
+    keyword: str,
+    geo_target_id: str,
+    start: tuple[int, int],
+    end: tuple[int, int],
+    language_id: str = "1000",
+) -> list[tuple[str, int]]:
+    """Monthly search counts for one keyword over a (year, month) range, ONE request.
+
+    Returns [("YYYY-MM", searches), ...] oldest first. Months Google returns no
+    figure for are left out; callers decide what a short history means. Google
+    rounds these counts into buckets, so they are indicative, not exact. Kept
+    separate from fetch_keyword_metrics so the verified live Demand path is unchanged.
+    """
+    client = _client()
+    google_ads_service = client.get_service("GoogleAdsService")
+    keyword_service = client.get_service("KeywordPlanIdeaService")
+    month_enum = client.enums.MonthOfYearEnum
+
+    request = client.get_type("GenerateKeywordHistoricalMetricsRequest")
+    request.customer_id = settings.google_ads_customer_id
+    request.keywords.append(keyword)
+    request.geo_target_constants.append(
+        google_ads_service.geo_target_constant_path(geo_target_id)
+    )
+    request.language = google_ads_service.language_constant_path(language_id)
+    request.keyword_plan_network = client.enums.KeywordPlanNetworkEnum.GOOGLE_SEARCH
+    names = [
+        "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+        "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
+    ]
+    date_range = request.historical_metrics_options.year_month_range
+    date_range.start.year = start[0]
+    date_range.start.month = getattr(month_enum, names[start[1] - 1])
+    date_range.end.year = end[0]
+    date_range.end.month = getattr(month_enum, names[end[1] - 1])
+
+    response = keyword_service.generate_keyword_historical_metrics(request=request)
+    if not response.results:
+        return []
+
+    series: list[tuple[str, int]] = []
+    for point in response.results[0].keyword_metrics.monthly_search_volumes:
+        name = getattr(point.month, "name", str(point.month))
+        if name not in names:
+            continue  # UNSPECIFIED / UNKNOWN month: skip, never guess
+        period = f"{int(point.year):04d}-{names.index(name) + 1:02d}"
+        series.append((period, int(point.monthly_searches)))
+    return sorted(series)

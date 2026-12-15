@@ -57,6 +57,8 @@ VALUE_CONFIDENCE_CAP = 0.45  # 07 §6.5 — structurally lower ceiling
 TREND_SLOPE_GAIN = 200.0
 TREND_GROWING_AT = 0.03
 TREND_CONFIDENCE = 0.70
+# Live Google Ads monthly counts are rounded into buckets (04 §4.6, method 1.2).
+TREND_SEARCH_VOLUME_CONFIDENCE = 0.60
 # How a stored geography level reads to a person (Australia: admin1 = state).
 GRANULARITY_WORDS: dict[str, str] = {
     "suburb": "suburb",
@@ -318,6 +320,9 @@ def _customer_value(p: dict[str, Any]) -> Normalised:
 
 
 def _trends(p: dict[str, Any], market_granularity: str | None) -> Normalised:
+    search_volume = p.get("measure") == "search_volume_yoy"
+    if search_volume and p.get("yoy_slope") is None:
+        return unavailable(SignalKey.TRENDS, "no search-volume trend from Google Ads")
     slope = float(p.get("yoy_slope", 0.0))
     score = _clamp(VALUE_MIDPOINT + slope * TREND_SLOPE_GAIN)
 
@@ -330,7 +335,8 @@ def _trends(p: dict[str, Any], market_granularity: str | None) -> Normalised:
 
     measured_at = str(p.get("granularity", "unknown"))
     penalty = GRANULARITY_PENALTY.get(measured_at, 0.6)
-    confidence = round(TREND_CONFIDENCE * penalty, 3)
+    base_confidence = TREND_SEARCH_VOLUME_CONFIDENCE if search_volume else TREND_CONFIDENCE
+    confidence = round(base_confidence * penalty, 3)
 
     # Plain words for people; the stored code (e.g. "admin1") is kept in inputs.
     measured_words = GRANULARITY_WORDS.get(measured_at, measured_at)
@@ -341,6 +347,9 @@ def _trends(p: dict[str, Any], market_granularity: str | None) -> Normalised:
             f"Trend measured at {measured_words} level, coarser than the market "
             f"({market_words}); confidence reduced."
         )
+
+    if search_volume:
+        notes += " Year-on-year change in Google search counts, which Google rounds."
 
     if band is SignalBand.GROWING:
         headline = "Interest trending up"

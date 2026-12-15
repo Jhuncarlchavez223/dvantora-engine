@@ -4,6 +4,7 @@ from engine.collectors.base import Collector
 from engine.collectors.fixture import FixtureCollector
 from engine.collectors.google_ads_advertising import GoogleAdsAdvertisingCollector
 from engine.collectors.google_ads_demand import GoogleAdsDemandCollector
+from engine.collectors.google_ads_trends import GoogleAdsTrendsCollector
 from engine.collectors.google_ads_value import GoogleAdsCustomerValueCollector
 from engine.config import settings
 from engine.enums import SignalKey
@@ -22,6 +23,7 @@ def build_collectors() -> list[Collector]:
             SignalKey.DEMAND: GoogleAdsDemandCollector(),
             SignalKey.CUSTOMER_VALUE: GoogleAdsCustomerValueCollector(),
             SignalKey.ADVERTISING: GoogleAdsAdvertisingCollector(),
+            SignalKey.TRENDS: GoogleAdsTrendsCollector(),
         }
         return [live.get(signal) or FixtureCollector(signal) for signal in SignalKey]
 

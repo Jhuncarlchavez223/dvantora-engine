@@ -2,7 +2,7 @@
 
 **Status:** APPROVED (v1.0 starting priors) — 2026-08-27
 **Prerequisite reading:** `00-overview.md`, `02-data-model.md`, `07-data-sources.md`
-**Implements:** `weights_version = "1.0"`, `method_version = "1.1"` (1.1 added the live Advertising input in §4.3; weights and thresholds unchanged)
+**Implements:** `weights_version = "1.0"`, `method_version = "1.2"` (1.1 added the live Advertising input in §4.3; 1.2 added the live Trends input in §4.6; weights and thresholds unchanged)
 
 This document defines how evidence becomes a number. It is the product.
 
@@ -262,6 +262,24 @@ market, confidence is reduced and the fact is recorded:
 
 Base confidence 0.70. A trend drawn from national data and labelled as the city would
 breach evidence-first, so `notes` always states the geography used.
+
+**Live input — Google Ads monthly search counts (method 1.2, approved 2026-09-22).**
+The collector requests 26 months of Keyword Planner monthly search counts for the
+service keyword in the market's city (one request, ending last complete month) and
+keeps the newest 24 months Google returns. Then:
+
+```
+yoy_slope = (searches, latest 12 months ÷ searches, prior 12 months) − 1
+```
+
+Whole years are compared, so seasonal swings cancel. The existing curve, bands and
+granularity table apply unchanged. Because Google rounds monthly counts into buckets,
+base confidence for this input is **0.60** (fixture input keeps 0.70), and `notes`
+says the figure is a year-on-year change in rounded Google search counts.
+
+The signal is reported unavailable, never guessed, when fewer than 24 months come
+back (`trend_history_too_short`) or either year has under 1,200 searches, about 100 a
+month (`trend_volume_too_low`).
 
 ---
 
