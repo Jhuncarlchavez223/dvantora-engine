@@ -150,6 +150,7 @@ about the wrong market — the worst failure this product can have.
 | `budget_cents` | `int` NOT NULL | Per-run ceiling (`07` §8) |
 | `spend_cents` | `int` NOT NULL DEFAULT 0 | Running total |
 | `error_code` / `error_detail` | `text` NULL | |
+| `evidence_purged` | `int` NOT NULL DEFAULT 0 | Evidence rows deleted since, as §6 requires |
 
 **Indexes**
 
@@ -375,12 +376,21 @@ queued ──▶ collecting ──▶ scoring ──▶ analyzing ──▶ comp
 | `place_id` values | Permanent | Explicitly permitted |
 | `source_cache` rows | Per-source TTL | Cost control |
 | Signals, scores, reports | Permanent | The product |
-| `events_outbox` delivered rows | 30 days | Housekeeping |
+| `events_outbox` rows | 30 days | Housekeeping |
+| `source_checks` rows | 90 days | Housekeeping |
+| Local backups | The newest 30 daily files | Recovery |
 
-The purge is a scheduled job **inside the engine**, not n8n (ADR-0006), running
-`DELETE FROM evidence WHERE expires_at < now()`. It must be covered by a test
+The purge is a daily job **inside the engine**, not n8n (ADR-0006): the worker runs
+`engine/pipeline/maintenance.py`. It deletes expired evidence **and the copy of the business
+names inside the stored report**. The API hides both from the moment they expire. It must be covered by a test
 that fails if a purge would orphan a report's aggregates — the score must never
 depend on a row the terms require us to delete.
+
+**Backups.** On the local computer, `start-dvantora.ps1` and the worker write one backup a
+day to `backups/` (`engine/tools/backup.py`), after the purge when the worker does it. A
+backup can hold business names for up to 30 days longer than the database does. Nothing
+live stores names today. **Before any live source does, settle this with that source's
+terms**, or store totals only.
 
 ---
 

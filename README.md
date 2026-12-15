@@ -48,6 +48,23 @@ hourly after a failure.
 This takes about 10 minutes and makes up to 500 Google Ads requests, out of 15,000
 allowed a day. Leave out `--refresh` to research only markets without a recent report.
 
+## Backups
+
+Starting Dvantora makes one backup a day in `backups/` and keeps the newest 30. The first
+page warns you if they stop. That folder is on the same drive as the database, so set
+`DVANTORA_BACKUP_DIR` in `.env` to a folder on another drive to survive a disk failure.
+
+```powershell
+.\.venv\Scripts\python.exe -m engine.tools.backup check
+```
+
+This proves the newest backup works, using a spare database. To go back to a backup, close
+Dvantora and run this with the file you want. It saves the current database first.
+
+```powershell
+.\.venv\Scripts\python.exe -m engine.tools.backup restore backups\dvantora-2026-12-15.dump --yes
+```
+
 ## Checks
 
 ```powershell

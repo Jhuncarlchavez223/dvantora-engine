@@ -366,6 +366,7 @@ compared fairly are returned: no example data, and scored by the current
 | Field | Meaning |
 |---|---|
 | `signals[].detail` | One plain sentence stating what was measured, or null |
+| `data_month` | The newest month the search counts cover, `YYYY-MM`, or null. `data_age_hours` says only when they were collected |
 | `searches[]` | `keyword`, `monthly_searches`, `average_cpc` (AUD, or null) |
 | `budget` | The estimate in `04` §9, or null |
 | `market.location.covers` | What the place includes when its name doesn't say, or null |

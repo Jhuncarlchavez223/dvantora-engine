@@ -108,6 +108,8 @@ per trade plus three that name the place**, listed and versioned (`k2`) in
    whose 24 months match exactly are **counted once**.
 4. A search without a full 24 months is left out, never filled in.
 5. Counts are shown to two significant figures, because Google's are no finer.
+6. Every search's 24 monthly counts are stored with the evidence (`history`), including the
+   searches left out, so any total can be worked out again.
 
 **Why the place name was added (1.4).** `k1` left out searches such as "plumber darwin".
 In Darwin that is the busiest plumbing search of all, so the market looked far too small.

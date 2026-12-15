@@ -30,6 +30,9 @@ class SearchGroup:
     periods: list[str]
     totals: list[int]  # one per period, duplicates already removed
     keywords: list[dict[str, Any]]  # per counted search, busiest first
+    # Every search Google answered for, month by month in the order of `periods`. None
+    # means Google gave no figure. Includes searches left out of the totals.
+    history: dict[str, list[int | None]]
 
     @property
     def prior_12m(self) -> int:
@@ -112,7 +115,8 @@ def build_groups(
 
     groups: dict[str, SearchGroup] = {}
     for slug in SEARCH_GROUPS:
-        rows = _distinct_searches(series, searches_for(slug, location_slug), periods)
+        phrases = searches_for(slug, location_slug)
+        rows = _distinct_searches(series, phrases, periods)
         if not rows:
             continue
         keywords: list[dict[str, Any]] = [
@@ -124,6 +128,11 @@ def build_groups(
             periods=periods,
             totals=[sum(month) for month in zip(*(values for _, values in rows), strict=True)],
             keywords=keywords,
+            history={
+                phrase: [series[phrase].get(period) for period in periods]
+                for phrase in phrases
+                if phrase in series
+            },
         )
     return groups
 

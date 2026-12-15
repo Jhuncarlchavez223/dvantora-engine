@@ -77,6 +77,9 @@ class GoogleAdsDemandCollector(Collector):
                     "period_start": group.periods[12],
                     "period_end": group.periods[-1],
                     "keywords": group.keywords,
+                    # What the total was worked out from, so it can be checked later and
+                    # Google's history builds up here beyond the months it returns.
+                    "history": {"periods": group.periods, "searches": group.history},
                 },
                 cost_cents=Decimal("0"),
             )

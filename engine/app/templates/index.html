@@ -49,6 +49,18 @@
       {% endif %}
     {% endfor %}
 
+    {% if backup and backup.ok %}
+      <p class="dv-note">Last backup: {{ backup.age }}.</p>
+    {% elif backup %}
+      <div class="dv-alert" role="alert">
+        <p>
+          <strong>Your research isn't backed up.</strong>
+          {% if backup.age %}The last backup was {{ backup.age }}.{% else %}There is no backup yet.{% endif %}
+          Close Dvantora and start it again. If this message stays, the worker's log has the details.
+        </p>
+      </div>
+    {% endif %}
+
     {% if error %}
       <div class="dv-alert" role="alert">
         <p>{{ error }}</p>

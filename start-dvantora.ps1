@@ -13,6 +13,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 docker compose up -d --wait postgres
+& $python -m engine.tools.backup
+if ($LASTEXITCODE -ne 0) { Write-Host "Today's backup could not be made. Dvantora will start anyway." }
 & $python -m engine.tools.migrate
 if ($LASTEXITCODE -ne 0) { Write-Host "The database could not be updated."; exit 1 }
 

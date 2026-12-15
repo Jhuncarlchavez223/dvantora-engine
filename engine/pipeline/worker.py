@@ -41,7 +41,7 @@ from engine.enums import (
     SignalKey,
     StageStatus,
 )
-from engine.pipeline import queue, source_check, stages
+from engine.pipeline import maintenance, queue, source_check, stages
 from engine.report import build as build_report
 from engine.signals.normalise import Normalised, normalise, unavailable
 from engine.signals.score import InsufficientEvidence, compute
@@ -526,6 +526,7 @@ def _execute(conn: Conn, run_id: str) -> str:
         searches=searches,
         budget=budget,
         jobs=jobs,
+        data_month=next(iter(collected.get(SignalKey.DEMAND, [])), {}).get("period_end"),
     )
 
     conn.execute(
@@ -608,6 +609,7 @@ def run_forever(poll_seconds: float = 2.0) -> None:
     while True:
         try:
             source_check.check_if_due()
+            maintenance.run_if_due()
             with connection() as conn:
                 queue.reap_stuck(conn)
                 claimed = queue.claim_next(conn, worker_id)

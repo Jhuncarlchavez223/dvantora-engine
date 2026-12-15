@@ -101,6 +101,9 @@ def test_live_report_scores_four_signals_and_names_the_other_two(client, live):
     assert "Not measured yet" in by_signal["competition"]["notes"]
     assert report["provenance"]["coverage"] == pytest.approx(0.65)
     assert {s["vendor"] for s in report["provenance"]["sources"]} == {"google_ads"}
+    assert len(report["data_month"]) == 7  # "YYYY-MM"
+    page = client.get(f"/app/runs/{run_id}/report").text
+    assert "Newest month in Google" in page and "Averages over the 12 months to" in page
     caveats = " ".join(report["analysis"]["caveats"])
     assert "Competition was not measured" in caveats
     assert "Business density was not measured" in caveats

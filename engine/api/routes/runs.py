@@ -167,6 +167,11 @@ def get_report(run_id: str) -> dict[str, Any]:
         raise report_not_ready(run["status"])
 
     payload = dict(row["payload"])
+    businesses = payload.get("businesses") or {}
+    expires_at = businesses.get("expires_at")
+    if expires_at and datetime.fromisoformat(expires_at) < datetime.now(UTC):
+        # The daily purge may not have run yet, so never show expired details (05 §6.1).
+        payload["businesses"] = {**businesses, "available": False, "sample": None}
     payload["generated_at"] = row["generated_at"].isoformat()
     if run["completed_at"]:
         age = (datetime.now(UTC) - run["completed_at"]).total_seconds()
@@ -185,7 +190,8 @@ def get_evidence(
         _load_run_or_404(conn, run_id, account["id"])
         sql = (
             "SELECT signal::text AS signal, vendor, endpoint, status::text AS status, "
-            "fetched_at, expires_at, source_url, payload FROM evidence WHERE run_id=%s"
+            "fetched_at, expires_at, source_url, payload FROM evidence WHERE run_id=%s "
+            "AND (expires_at IS NULL OR expires_at > now())"
         )
         params: list[Any] = [run_id]
         if signal:
@@ -196,7 +202,9 @@ def get_evidence(
         rows = conn.execute(sql, params).fetchall()
         purged = require(
             conn.execute(
-                "SELECT count(*) AS c FROM evidence WHERE run_id=%s AND expires_at < now()",
+                "SELECT evidence_purged + (SELECT count(*) FROM evidence "
+                "WHERE run_id = r.id AND expires_at <= now()) AS c "
+                "FROM research_runs r WHERE id = %s",
                 (run_id,),
             ).fetchone()
         )["c"]

@@ -40,6 +40,7 @@ def build(
     searches: list[dict[str, Any]] | None = None,
     budget: dict[str, Any] | None = None,
     jobs: dict[str, Any] | None = None,
+    data_month: str | None = None,
 ) -> dict[str, Any]:
     aggregates = next((p for p in density_payloads if p.get("kind") == "aggregates"), {})
     sample = next((p for p in density_payloads if p.get("kind") == "sample"), None)
@@ -59,6 +60,9 @@ def build(
         "market": market,
         "generated_at": None,  # set by the API from reports.generated_at
         "data_age_hours": round(data_age_hours, 2),
+        # The newest month the search counts cover, "YYYY-MM". Not the same as when they
+        # were collected: Google publishes a month at a time.
+        "data_month": data_month,
         "score": {
             "opportunity_score": score.opportunity_score,
             "verdict": score.verdict.value,

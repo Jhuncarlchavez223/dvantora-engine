@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pathlib
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -11,6 +13,8 @@ class Settings(BaseSettings):
 
     env: str = "local"
     database_url: str = "postgresql://postgres@localhost:5432/dvantora"
+    # Daily copies of the database. Point this at another drive to survive a disk failure.
+    backup_dir: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent / "backups"
     # Google Ads OAuth/API configuration is loaded from the local .env file.
     google_ads_client_id: str = Field(default="", validation_alias="GOOGLE_ADS_CLIENT_ID")
     google_places_api_key: str = Field(default="", validation_alias="GOOGLE_PLACES_API_KEY")

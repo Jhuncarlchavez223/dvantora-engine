@@ -103,7 +103,10 @@
           {% endfor %}
         </tbody>
       </table>
-      <p class="dv-note">Google rounds these counts. Prices are in Australian dollars.</p>
+      <p class="dv-note">
+        {% if view.data_month %}Averages over the 12 months to {{ view.data_month }}. {% endif %}Google rounds these counts.
+        Prices are in Australian dollars.
+      </p>
     {% endif %}
 
     {% if report.jobs and report.jobs.jobs %}
@@ -223,7 +226,8 @@
       <li>Analysis written by: <strong>{{ "Template (no AI model)" if report.analysis.generator == "template" else report.provenance.model }}</strong></li>
       <li>Scoring version: <strong>{{ report.provenance.weights_version }}</strong></li>
       <li>Report generated: <strong>{{ report.generated_at[:16]|replace("T", " ") }} UTC</strong></li>
-      {% if report.data_age_hours is not none %}<li>Data age: <strong>{{ "%.1f"|format(report.data_age_hours) }} hours</strong></li>{% endif %}
+      {% if report.data_age_hours is not none %}<li>Collected: <strong>{{ view.collected }}</strong></li>{% endif %}
+      {% if view.data_month %}<li>Newest month in Google's search counts: <strong>{{ view.data_month }}</strong></li>{% endif %}
     </ul>
 
     <p class="dv-actions">

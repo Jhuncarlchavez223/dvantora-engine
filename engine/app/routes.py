@@ -16,6 +16,7 @@ labels a person can read (for example, vendor "fixture" -> "Example data").
 from __future__ import annotations
 
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -30,10 +31,12 @@ from engine.api.routes.runs import get_report as api_get_report
 from engine.api.routes.runs import get_run as api_get_run
 from engine.api.routes.runs import list_runs as api_list_runs
 from engine.collectors.base import SOURCE_PROBLEMS
+from engine.config import settings
 from engine.db import connection
 from engine.errors import ApiError
 from engine.pipeline.start import start_run
 from engine.signals.normalise import about
+from engine.tools.backup import newest_backup_age_hours
 
 # Folder holding templates/ and static/, resolved relative to this file so it
 # works no matter which directory the server is started from.
@@ -112,6 +115,20 @@ def _age(hours: float) -> str:
     return "just now"
 
 
+# Dvantora isn't opened every day, so a gap of a few days is normal.
+BACKUP_OVERDUE_HOURS = 72.0
+
+
+def _backup_status() -> dict[str, Any] | None:
+    if settings.env != "local" or settings.collector_mode == "fixture":
+        return None
+    hours = newest_backup_age_hours()
+    return {
+        "ok": hours is not None and hours < BACKUP_OVERDUE_HOURS,
+        "age": None if hours is None else _age(hours),
+    }
+
+
 def _render_home(
     request: Request,
     *,
@@ -130,6 +147,7 @@ def _render_home(
             "error": error,
             "candidates": candidates or [],
             "supported": supported_markets(),
+            "backup": _backup_status(),
             "sources": [{**s, "age": _age(s["age_hours"])} for s in source_status()["items"]],
         },
         status_code=status_code,
@@ -216,6 +234,11 @@ def run_page(request: Request, run_id: str, reused: bool = False) -> Response:
     )
 
 
+def _month_name(period: str | None) -> str | None:
+    """"2026-11" as "November 2026"."""
+    return date.fromisoformat(f"{period}-01").strftime("%B %Y") if period else None
+
+
 def _data_mode(vendors: set[str]) -> str:
     """"example", "mixed" or "live", from the vendors a run actually used."""
     if not vendors or vendors == {"fixture"}:
@@ -292,6 +315,8 @@ def _report_view(report: dict[str, Any]) -> dict[str, Any]:
         "data_mode": data_mode,
         "available_count": sum(1 for s in signals if s["score"] is not None),
         "chart": _trend_chart(report),
+        "collected": _age(report["data_age_hours"]),
+        "data_month": _month_name(report.get("data_month")),
         "density_source_labels": [VENDOR_LABELS.get(v, v) for v in density_vendors],
         "verdict_label": VERDICT_LABELS.get(report["score"]["verdict"], report["score"]["verdict"]),
     }
