@@ -90,11 +90,11 @@ class GoogleAdsCustomerValueCollector(Collector):
         if target is None or target.average_cpc <= 0:
             return [self._absent(request_hash, "no_cpc_for_service", keyword=keyword)]
 
-        priced = [
-            {"keyword": k, "average_cpc": by_keyword[k].average_cpc}
+        priced = {
+            k: by_keyword[k].average_cpc
             for k in basket
             if k in by_keyword and by_keyword[k].average_cpc > 0
-        ]
+        }
         if len(priced) < MIN_BASKET_SIZE:
             return [
                 self._absent(
@@ -105,7 +105,7 @@ class GoogleAdsCustomerValueCollector(Collector):
                 )
             ]
 
-        median = statistics.median(p["average_cpc"] for p in priced)
+        median = statistics.median(priced.values())
 
         return [
             CollectorResult(
@@ -121,7 +121,9 @@ class GoogleAdsCustomerValueCollector(Collector):
                     "keyword": keyword,
                     "basket_version": BASKET_VERSION,
                     "basket_size": len(priced),
-                    "basket": priced,
+                    "basket": [
+                        {"keyword": k, "average_cpc": cpc} for k, cpc in priced.items()
+                    ],
                 },
                 cost_cents=Decimal("0"),
             )
