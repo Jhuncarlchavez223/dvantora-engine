@@ -2,7 +2,7 @@
 
 **Status:** APPROVED (v1.0 starting priors) — 2026-08-27
 **Prerequisite reading:** `00-overview.md`, `02-data-model.md`, `07-data-sources.md`
-**Implements:** `weights_version = "1.0"`, `method_version = "1.3"` (1.1 added the live Advertising input in §4.3; 1.2 added a live Trends input, replaced in 1.3 before any use beyond testing; 1.3 measures Demand on a group of searches in §4.1 and Trends against other trades in §4.6, and moves the price basket to v2 in §4.5; weights, thresholds and gates unchanged)
+**Implements:** `weights_version = "1.0"`, `method_version = "1.4"` (1.1 added the live Advertising input in §4.3; 1.2 added a live Trends input, replaced in 1.3 before any use beyond testing; 1.3 measures Demand on a group of searches in §4.1 and Trends against other trades in §4.6, and moves the price basket to v2 in §4.5; 1.4 adds searches that name the place to Demand, Trends, Customer value and Advertising, and adds Darwin; weights, thresholds and gates unchanged)
 
 This document defines how evidence becomes a number. It is the product.
 
@@ -90,13 +90,14 @@ is not addressable), ceiling 50,000 (a metro-scale trade term).
 
 Confidence 0.90 — the best-measured signal.
 
-#### Live input — a group of ten searches (method 1.3, 2026-12-15)
+#### Live input — a group of searches (methods 1.3 and 1.4, 2026-12-15)
 
 One word such as "plumber" misses most of the ways people look for a tradesperson.
-Live Demand is the monthly average, over the latest 12 months, of **ten searches per
-trade**, listed and versioned (`k1`) in `engine/collectors/google_ads_taxonomy.py`.
+Live Demand is the monthly average, over the latest 12 months, of **ten general searches
+per trade plus three that name the place**, listed and versioned (`k2`) in
+`engine/collectors/google_ads_taxonomy.py`.
 
-1. Every trade has exactly ten, so a longer list never raises a score.
+1. Every trade has the same number, so a longer list never raises a score.
 2. They are searches made to **hire** someone. Product and do-it-yourself searches are
    left out ("drain cleaning", "fence painting"): their clicks are cheap and their ad
    space is full, which is the pattern of shopping, not hiring.
@@ -104,6 +105,16 @@ trade**, listed and versioned (`k1`) in `engine/collectors/google_ads_taxonomy.p
    whose 24 months match exactly are **counted once**.
 4. A search without a full 24 months is left out, never filled in.
 5. Counts are shown to two significant figures, because Google's are no finer.
+
+**Why the place name was added (1.4).** `k1` left out searches such as "plumber darwin".
+In Darwin that is the busiest plumbing search of all, so the market looked far too small.
+
+**Places.** A market is one or more Google locations. Google **adds up** overlapping
+locations, so a market may only list ones that don't overlap. Darwin is the Darwin,
+Palmerston and Litchfield council areas, which takes in the rural area; Alice Springs and
+Katherine are left out. Its searches name both Darwin and Palmerston. That gives Darwin
+three more searches than other places, so compare it with other cities as a guide only.
+Trades within Darwin compare fairly.
 
 ### 4.2 Competition — monotonic, higher = easier to enter
 
@@ -178,6 +189,9 @@ score = clamp(base)                              no momentum term
   signal is unavailable. It is never treated as 0, which would falsely mean "no
   ads at all".
 
+- **Two searches since method 1.4.** The trade's main search is measured with and
+  without the place name, averaged by how often each is made.
+
 The advertiser-count path above is unchanged and still applies to evidence that
 carries `advertiser_count`.
 
@@ -217,7 +231,7 @@ so one outlier CPC cannot saturate the signal.
 ceiling than the other five and must be described in reports as an estimate derived
 from bidding behaviour and published pricing — never as a measured figure.
 
-#### Reference basket — v2 (2026-12-15; v1 approved 2026-09-23)
+#### Reference basket — v3 (2026-12-15; v1 approved 2026-09-23)
 
 The live source is Google Ads Keyword Planner historical metrics
 (`engine/collectors/google_ads_value.py`). `cpc` and `cpc_basket_median` are both
@@ -253,6 +267,11 @@ as designed, but a score pinned at the ceiling cannot separate "expensive" from
 
 **v2 change:** "painter" returned only $2.11, because the single word also matches
 art-related searches. v2 uses "house painter" instead.
+
+**v3 change (method 1.4):** every trade, in the basket or out of it, is priced on its main
+search **with and without the place name**, averaged by how often each is made. Two reasons:
+in a small city Google often has a price only for the search naming the place, and one
+search alone gave odd prices (§8.1).
 
 ### 4.6 Trends — linear on slope, granularity-penalised
 
@@ -394,11 +413,28 @@ Ten trades in five cities, four of six signals measured. Scores ran from 36 to 8
 
 No weight, threshold or curve was changed on the strength of this.
 
+### 8.2 Sixty live markets (2026-12-15, method 1.4)
+
+The same trades with place-name searches, plus Darwin. Scores ran from 23 to 88, with 53
+Watch, 7 Pass and no Pursue (still unreachable, for the reason in §8.1).
+
+- For the 50 markets scored before, the middle change was +2 points, from -4 to +17. House
+  painting moved most: "painters brisbane" and similar searches carry much of its demand.
+- Customer value is now pinned at 100 in 5 of 60 markets, down from 11 of 50.
+- Locksmith clicks still cost about $9 in Perth when pooled, so that is not one odd search.
+- **Darwin is a small market.** Plumbing is its best trade at 52.91, with about 910 searches a
+  month and room for about $460 a month of exact-match ads. Air conditioning (52.90) and
+  locksmith (52.25) are level with it for practical purposes.
+- **Darwin's trends are weak evidence.** Its counts are small, so a few searches move them a
+  lot: three trades hit 100 and two fell below 10.
+
+No weight, threshold or curve was changed on the strength of this.
+
 ---
 
 ## 9. Context that is shown but never scored
 
-**Ad budget estimate.** For $1,000, $2,500 and $5,000 over 30 days, the report shows a
+**Ad budget estimate.** For $500, $1,000, $2,500 and $5,000 over 30 days, the report shows a
 range of clicks on the §4.1 searches between two estimates:
 
 1. the budget divided by the average price advertisers have paid, weighted by searches;
@@ -406,7 +442,20 @@ range of clicks on the §4.1 searches between two estimates:
 
 Broad or phrase matching is not used: for Brisbane plumbing it forecast $8 clicks on
 searches that cost about $67, by including loosely related ones. Where Google forecasts
-too few searches to spend the budget, the report says so. It never predicts enquiries,
+too few searches to spend the budget, the report says so and leaves out bigger budgets,
+which would buy the same clicks. It never predicts enquiries,
 customers or revenue, because there is no evidence for them.
 
-The estimate cannot change a score, and failing to get one never fails a run.
+**Jobs people look for (`j1`).** Each trade is split into four to six jobs, such as "Hot
+water" and "Blocked drains and toilets", with exactly **five searches each**
+(`engine/collectors/google_ads_jobs.py`). The report shows each job's share across
+Australia and its searches here.
+
+- Jobs are ranked by local searches only when they add up to at least **500 a month**.
+  Below that, most local counts are Google's smallest number and can't rank anything, so
+  the order comes from all of Australia and the report says so.
+- This is what people type, **not what businesses are called out for**. Google Ads has no
+  data on call-outs, and many people only search for the trade.
+- The result depends on which five searches stand for a job. It is a guide, never a score.
+
+Neither can change a score, and failing to get one never fails a run.

@@ -226,7 +226,7 @@ def _competition(p: dict[str, Any]) -> Normalised:
 
 
 def _advertising_slot_fill(p: dict[str, Any]) -> Normalised:
-    """Inverted U over ad-slot fill (04 §4.3, method 1.1).
+    """Inverted U over ad-slot fill (04 §4.3, methods 1.1 and 1.4).
 
     Uses Google Ads competition_index (0-100): the share of available ad slots
     filled. Same curve and peak as the advertiser-count path. There is no growth
@@ -263,7 +263,7 @@ def _advertising_slot_fill(p: dict[str, Any]) -> Normalised:
         inputs={"competition_index": int(ci), "ad_slot_fill": round(position, 3)},
         headline=headline,
         notes=notes,
-        detail=f"Advertisers fill about {int(ci)}% of the ad spots available on this search.",
+        detail=f"Advertisers fill about {int(ci)}% of the ad spots on this trade's main searches.",
     )
 
 

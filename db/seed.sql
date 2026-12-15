@@ -29,7 +29,9 @@ INSERT INTO locations (slug, country_code, admin1, locality, granularity, displa
   ('au-nsw-sydney',    'AU', 'NSW', 'Sydney',    'city', 'Sydney, NSW'),
   ('au-vic-melbourne', 'AU', 'VIC', 'Melbourne', 'city', 'Melbourne, VIC'),
   ('au-wa-perth',      'AU', 'WA',  'Perth',     'city', 'Perth, WA'),
-  ('au-sa-adelaide',   'AU', 'SA',  'Adelaide',  'city', 'Adelaide, SA')
+  ('au-sa-adelaide',   'AU', 'SA',  'Adelaide',  'city', 'Adelaide, SA'),
+  -- Darwin, Palmerston and the Litchfield rural area (google_ads_taxonomy.py).
+  ('au-nt-darwin',     'AU', 'NT',  'Darwin',    'city', 'Darwin, NT')
 ON CONFLICT (slug) DO NOTHING;
 
 INSERT INTO markets (service_id, location_id, market_key)

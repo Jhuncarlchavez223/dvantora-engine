@@ -59,16 +59,15 @@ class GoogleAdsTrendsCollector(Collector):
         )
 
     def collect(self, market: MarketRef) -> list[CollectorResult]:
-        geo_target_id = GEO_TARGETS.get(market.location_slug)
         today = self._today()
         request_hash = _hash(
             self.vendor, "trends", KEYWORD_SET_VERSION, market.market_key, f"{today:%Y-%m}"
         )
-        if market.service_slug not in SEARCH_GROUPS or geo_target_id is None:
+        if market.service_slug not in SEARCH_GROUPS or market.location_slug not in GEO_TARGETS:
             # Unsupported market: never call Google.
             return [self._absent(request_hash, "google_ads_market_not_mapped")]
 
-        groups = city_groups(geo_target_id, today)
+        groups = city_groups(market.location_slug, today)
         group = groups.get(market.service_slug)
         if group is None:
             return [self._absent(request_hash, "trend_history_too_short")]

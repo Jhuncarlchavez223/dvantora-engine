@@ -6,14 +6,16 @@ authoritative: code follows the docs.
 ## Status
 
 You choose a trade and a city, and Dvantora produces a scored, explained report from
-**live Google Ads data**. It covers 10 trades in 5 Australian cities (50 markets).
+**live Google Ads data**. It covers 10 trades in 6 Australian places (60 markets): Brisbane,
+Sydney, Melbourne, Perth, Adelaide, and Darwin with Palmerston and the rural area.
 
 | Signal | Source today |
 |---|---|
 | Demand, Customer value, Advertising activity, Trends | Google Ads API, live |
 | Competition, Business density | None yet. Reported as "not measured yet" and left out of the score |
 
-Reports also show an ad budget estimate, which never affects the score (`04` §9).
+Reports also show an ad budget estimate and the jobs people look for. Neither affects the
+score (`04` §9).
 
 Not built yet: real logins (ADR-0002), hosting (ADR-0003) and AI-written analysis
 (ADR-0004). The app runs on one computer, for one person. `engine/api/deps.py` refuses
@@ -40,7 +42,7 @@ Then fill in the `GOOGLE_ADS_` settings in `.env`. Never commit that file.
 .\.venv\Scripts\python.exe -m engine.tools.research_all --run --refresh
 ```
 
-This takes about six minutes and makes about 300 Google Ads requests, out of 15,000
+This takes about 10 minutes and makes up to 500 Google Ads requests, out of 15,000
 allowed a day. Leave out `--refresh` to research only markets without a recent report.
 
 ## Checks

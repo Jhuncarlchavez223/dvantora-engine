@@ -356,6 +356,8 @@ compared fairly are returned: no example data, and scored by the current
 | `signals[].detail` | One plain sentence stating what was measured, or null |
 | `searches[]` | `keyword`, `monthly_searches`, `average_cpc` (AUD, or null) |
 | `budget` | The estimate in `04` §9, or null |
+| `market.location.covers` | What the place includes when its name doesn't say, or null |
+| `jobs` | Jobs people look for in `04` §9, or null: `ranked_by` (`local` or `australia`) and `jobs[]` |
 
 ---
 

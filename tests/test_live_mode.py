@@ -15,12 +15,12 @@ from engine.collectors import (
     google_ads_advertising,
     google_ads_forecast,
     google_ads_groups,
+    google_ads_jobs,
     google_ads_value,
     live_sources,
 )
 from engine.collectors.google_ads import ClicksForecast, KeywordMetrics
-from engine.collectors.google_ads_taxonomy import SEARCH_GROUPS
-from engine.collectors.google_ads_value import CPC_BASKET
+from engine.collectors.google_ads_taxonomy import GEO_TARGETS, SEARCH_GROUPS, searches_for
 from engine.config import settings
 from engine.enums import SignalKey
 from engine.pipeline import queue
@@ -31,11 +31,11 @@ ROOFING = {"service": "Roofing", "location": "Sydney, NSW"}
 
 
 def _metrics(keyword: str) -> KeywordMetrics:
-    cpc = 40.0 if keyword in SEARCH_GROUPS["plumbing"] else 20.0
+    cpc = 40.0 if keyword in searches_for("plumbing", "au-qld-brisbane") else 20.0
     return KeywordMetrics(keyword, 1000, 50, cpc, cpc / 2, cpc * 2)
 
 
-def _series(keywords, geo_target_id, start, end, language_id="1000"):
+def _series(keywords, geo_target_ids, start, end, language_id="1000"):
     first = start[0] * 12 + start[1] - 1
     last = end[0] * 12 + end[1] - 1
     return {
@@ -50,10 +50,11 @@ def _series(keywords, geo_target_id, start, end, language_id="1000"):
 def live(monkeypatch):
     monkeypatch.setattr(settings, "collector_mode", "live")
     monkeypatch.setattr(google_ads_groups, "fetch_monthly_series", _series)
-    monkeypatch.setattr(google_ads_advertising, "fetch_keyword_metrics", lambda k, g: _metrics(k))
-    monkeypatch.setattr(
-        google_ads_value, "fetch_keywords_metrics", lambda ks, g: [_metrics(k) for k in ks]
-    )
+    monkeypatch.setattr(google_ads_jobs, "fetch_monthly_series", _series)
+    for module in (google_ads_advertising, google_ads_value):
+        monkeypatch.setattr(
+            module, "fetch_keywords_metrics", lambda ks, g: [_metrics(k) for k in ks]
+        )
     monkeypatch.setattr(
         google_ads_forecast,
         "fetch_clicks_forecast",
@@ -126,7 +127,7 @@ def test_unconnected_signals_show_as_not_measured_in_the_app(client, live):
 def test_report_shows_searches_budget_and_chart(client, live):
     run_id = _run(client)
     report = client.get(f"/api/v1/runs/{run_id}/report").json()
-    assert len(report["searches"]) == 10
+    assert len(report["searches"]) == 13
     assert all(k["average_cpc"] == 40.0 for k in report["searches"])
     html = client.get(f"/app/runs/{run_id}/report").text
     assert "What an ad budget could buy" in html
@@ -136,7 +137,8 @@ def test_report_shows_searches_budget_and_chart(client, live):
 
 def test_budget_range_uses_paid_prices_and_googles_forecast(client, live):
     report = client.get(f"/api/v1/runs/{_run(client)}/report").json()
-    first = report["budget"]["options"][0]
+    assert [o["budget"] for o in report["budget"]["options"]] == [500, 1000, 2500, 5000]
+    first = report["budget"]["options"][1]
     assert report["budget"]["typical_cpc"] == 40.0
     assert first["budget"] == 1000
     assert (first["clicks_low"], first["clicks_high"]) == (25, 67)  # 1000 / $40, and 2 a day
@@ -150,8 +152,11 @@ def test_budget_never_claims_to_spend_more_than_searches_allow(client, live, mon
         lambda ks, g, daily, start, end: ClicksForecast(clicks=30, cost=840),
     )
     report = client.get(f"/api/v1/runs/{_run(client)}/report").json()
-    big = report["budget"]["options"][-1]
-    assert (big["budget"], big["expected_spend"], big["demand_limited"]) == (5000, 840, True)
+    options = report["budget"]["options"]
+    # $500 fits; $1,000 can't be spent, so $2,500 and $5,000 would only repeat it.
+    assert [o["budget"] for o in options] == [500, 1000]
+    big = options[-1]
+    assert (big["expected_spend"], big["demand_limited"]) == (840, True)
     assert (big["clicks_low"], big["clicks_high"]) == (21, 30)
 
 
@@ -170,8 +175,11 @@ def test_forecast_is_stored_as_evidence_but_never_scored(client, live, monkeypat
     with_forecast = client.get(f"/api/v1/runs/{_run(client)}/report").json()
     run_id = with_forecast["run_id"]
     rows = client.get(f"/api/v1/runs/{run_id}/evidence").json()["items"]
-    [row] = [r for r in rows if r["signal"] is None]
-    assert row["payload"] == with_forecast["budget"]
+    context = {r["payload"]["kind"]: r["payload"] for r in rows if r["signal"] is None}
+    assert context == {
+        "budget_forecast": with_forecast["budget"],
+        "job_mix": with_forecast["jobs"],
+    }
 
     monkeypatch.setattr(google_ads_forecast, "fetch_clicks_forecast", lambda *a: None)
     again = client.post("/api/v1/runs", json={**PLUMBING, "force_refresh": True}).json()["run_id"]
@@ -207,6 +215,71 @@ def test_forecast_covers_the_next_30_days(live):
         "2026-12-16",
         "2027-01-14",
     )
+
+
+# --- jobs people look for ---------------------------------------------------
+
+
+def test_every_trade_has_jobs_with_five_searches_each():
+    """A longer list would push a job up the ranking."""
+    assert set(google_ads_jobs.JOBS) == set(SEARCH_GROUPS)
+    for jobs in google_ads_jobs.JOBS.values():
+        phrases = [phrase for group in jobs.values() for phrase in group]
+        assert all(len(group) == 5 for group in jobs.values())
+        assert len(phrases) == len(set(phrases))
+
+
+def _job_series(local: int):
+    """Australia-wide, "no hot water" leads. Locally, "blocked drain" does."""
+
+    def fake(keywords, geo_target_ids, start, end, language_id="1000"):
+        series = _series(keywords, geo_target_ids, start, end)
+        national = geo_target_ids == ("2036",)
+        leader = "no hot water" if national else "blocked drain"
+        base = 1000 if national else local
+        return {
+            k: {m: (base * 100 if k == leader else base) + n for m in months}
+            for n, (k, months) in enumerate(series.items())
+        }
+
+    return fake
+
+
+@pytest.mark.parametrize(
+    ("local", "ranked_by", "first"),
+    [(0, "australia", "Hot water"), (1000, "local", "Blocked drains and toilets")],
+)
+def test_jobs_are_ranked_locally_only_when_enough_people_search(
+    client, live, monkeypatch, local, ranked_by, first
+):
+    monkeypatch.setattr(google_ads_jobs, "fetch_monthly_series", _job_series(local))
+    run_id = _run(client)
+    jobs = client.get(f"/api/v1/runs/{run_id}/report").json()["jobs"]
+    assert (jobs["ranked_by"], jobs["jobs"][0]["job"]) == (ranked_by, first)
+    assert sum(j["national_share"] for j in jobs["jobs"]) == pytest.approx(1.0, abs=0.01)
+    html = client.get(f"/app/runs/{run_id}/report").text
+    assert "Jobs people look for" in html
+    assert ("Too few people in Brisbane" in html) is (ranked_by == "australia")
+    assert "not how many" in html
+
+
+def test_job_failure_never_fails_the_run(client, live, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("Google is down")
+
+    monkeypatch.setattr(google_ads_jobs, "fetch_monthly_series", broken)
+    run_id = _run(client)
+    assert client.get(f"/api/v1/runs/{run_id}/report").json()["jobs"] is None
+    assert "Jobs people look for" not in client.get(f"/app/runs/{run_id}/report").text
+
+
+def test_darwin_can_be_researched(client, live):
+    run_id = _run(client, {"service": "Plumbing", "location": "Darwin, NT"})
+    report = client.get(f"/api/v1/runs/{run_id}/report").json()
+    assert report["market"]["market_key"] == "plumbing@au-nt-darwin"
+    assert "plumber palmerston" in {k["keyword"] for k in report["searches"]}
+    assert "Covers Darwin, Palmerston" in client.get(f"/app/runs/{run_id}/report").text
+    assert "Covers" not in client.get(f"/app/runs/{_run(client)}/report").text
 
 
 # --- reuse ------------------------------------------------------------------
@@ -295,7 +368,7 @@ def test_compare_leaves_out_example_data_and_older_methods(client, live, monkeyp
 
 def test_supported_markets_fill_the_form(client):
     supported = client.get("/api/v1/markets/supported").json()
-    assert (len(supported["services"]), len(supported["locations"])) == (10, 5)
+    assert (len(supported["services"]), len(supported["locations"])) == (10, len(GEO_TARGETS))
     html = client.get("/app").text
     assert '<option value="Pest control">' in html
     assert '<option value="Melbourne, VIC">' in html
@@ -316,11 +389,6 @@ def test_every_supported_pair_resolves_from_its_display_name(client):
 def test_all_signals_are_always_present(client, live):
     report = client.get(f"/api/v1/runs/{_run(client)}/report").json()
     assert [s["signal"] for s in report["signals"]] == [s.value for s in SignalKey]
-
-
-def test_price_basket_is_version_two():
-    assert "house painter" in CPC_BASKET
-    assert "painter" not in CPC_BASKET
 
 
 def test_live_report_does_not_claim_published_prices(client, live):

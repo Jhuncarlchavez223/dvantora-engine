@@ -5,7 +5,7 @@ from __future__ import annotations
 import random
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -99,14 +99,14 @@ def _call(method: Callable[..., Any], request: Any) -> Any:
 
 
 def _historical_request(
-    client: GoogleAdsClient, keywords: list[str], geo_target_id: str, language_id: str
+    client: GoogleAdsClient, keywords: list[str], geo_target_ids: Sequence[str], language_id: str
 ) -> Any:
     google_ads_service = client.get_service("GoogleAdsService")
     request = client.get_type("GenerateKeywordHistoricalMetricsRequest")
     request.customer_id = settings.google_ads_customer_id
     request.keywords.extend(keywords)
-    request.geo_target_constants.append(
-        google_ads_service.geo_target_constant_path(geo_target_id)
+    request.geo_target_constants.extend(
+        google_ads_service.geo_target_constant_path(geo) for geo in geo_target_ids
     )
     request.language = google_ads_service.language_constant_path(language_id)
     request.keyword_plan_network = client.enums.KeywordPlanNetworkEnum.GOOGLE_SEARCH
@@ -115,7 +115,7 @@ def _historical_request(
 
 def fetch_keywords_metrics(
     keywords: list[str],
-    geo_target_id: str,
+    geo_target_ids: Sequence[str],
     language_id: str = "1000",
 ) -> list[KeywordMetrics]:
     """Latest 12-month metrics for several keywords in ONE Google Ads request.
@@ -124,7 +124,7 @@ def fetch_keywords_metrics(
     decide what that means.
     """
     client = _client()
-    request = _historical_request(client, keywords, geo_target_id, language_id)
+    request = _historical_request(client, keywords, geo_target_ids, language_id)
     request.historical_metrics_options.include_average_cpc = True
     service = client.get_service("KeywordPlanIdeaService")
     response = _call(service.generate_keyword_historical_metrics, request)
@@ -145,20 +145,16 @@ def fetch_keywords_metrics(
     return results
 
 
-def fetch_keyword_metrics(
-    keyword: str,
-    geo_target_id: str,
-    language_id: str = "1000",
-) -> KeywordMetrics:
-    results = fetch_keywords_metrics([keyword], geo_target_id, language_id)
-    if not results:
-        raise ValueError(f"No Google Ads historical metrics returned for {keyword!r}")
-    return results[0]
+def weighted_average(pairs: Iterable[tuple[float, int]]) -> float | None:
+    """Average of (value, searches) pairs, counting busier searches for more."""
+    used = [(value, searches) for value, searches in pairs if searches > 0]
+    weight = sum(searches for _, searches in used)
+    return sum(value * searches for value, searches in used) / weight if weight else None
 
 
 def fetch_monthly_series(
     keywords: list[str],
-    geo_target_id: str,
+    geo_target_ids: Sequence[str],
     start: tuple[int, int],
     end: tuple[int, int],
     language_id: str = "1000",
@@ -168,14 +164,14 @@ def fetch_monthly_series(
     Searches and months Google returns nothing for are left out; callers decide what a
     short history means. Google rounds these counts, so they are indicative, not exact.
     """
-    key = (tuple(keywords), geo_target_id, start, end, language_id)
+    key = (tuple(keywords), tuple(geo_target_ids), start, end, language_id)
     cached = _series_cache.get(key)
     if cached and time.monotonic() - cached[0] < SERIES_CACHE_SECONDS:
         return cached[1]
 
     client = _client()
     month_enum = client.enums.MonthOfYearEnum
-    request = _historical_request(client, keywords, geo_target_id, language_id)
+    request = _historical_request(client, keywords, geo_target_ids, language_id)
     date_range = request.historical_metrics_options.year_month_range
     date_range.start.year = start[0]
     date_range.start.month = getattr(month_enum, MONTHS[start[1] - 1])
@@ -202,7 +198,7 @@ def fetch_monthly_series(
 
 def fetch_clicks_forecast(
     keywords: list[str],
-    geo_target_id: str,
+    geo_target_ids: Sequence[str],
     daily_budget: float,
     start: date,
     end: date,
@@ -223,8 +219,8 @@ def fetch_clicks_forecast(
     request.forecast_period.end_date = end.isoformat()
     campaign = request.campaign
     campaign.language_constants.append(google_ads_service.language_constant_path(language_id))
-    campaign.geo_target_constants.append(
-        google_ads_service.geo_target_constant_path(geo_target_id)
+    campaign.geo_target_constants.extend(
+        google_ads_service.geo_target_constant_path(geo) for geo in geo_target_ids
     )
     # Micros must be a whole number of cents.
     campaign.bidding_strategy.maximize_clicks_bidding_strategy.daily_target_spend_micros = (

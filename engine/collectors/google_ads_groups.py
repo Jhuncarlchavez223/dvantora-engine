@@ -7,12 +7,13 @@ trades in its city, so one request covers all of them.
 from __future__ import annotations
 
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
 from engine.collectors.google_ads import fetch_monthly_series
-from engine.collectors.google_ads_taxonomy import SEARCH_GROUPS
+from engine.collectors.google_ads_taxonomy import GEO_TARGETS, SEARCH_GROUPS, searches_for
 
 ENDPOINT = "KeywordPlanIdeaService.GenerateKeywordHistoricalMetrics"
 HISTORY_MONTHS = 24
@@ -60,35 +61,62 @@ def _periods_ending(period: str, months: int = HISTORY_MONTHS) -> list[str]:
     return [f"{i // 12:04d}-{i % 12 + 1:02d}" for i in range(end - months + 1, end + 1)]
 
 
-def build_groups(series: dict[str, dict[str, int]]) -> dict[str, SearchGroup]:
-    """Turn {search: {period: count}} into one SearchGroup per trade.
+def _newest_periods(series: dict[str, dict[str, int]]) -> list[str]:
+    newest = Counter(max(months) for months in series.values() if months)
+    return _periods_ending(newest.most_common(1)[0][0]) if newest else []
+
+
+def _distinct_searches(
+    series: dict[str, dict[str, int]], phrases: Iterable[str], periods: list[str]
+) -> list[tuple[str, tuple[int, ...]]]:
+    """(search, 24 months) for each search that counts.
 
     Google reports the same figures for phrases it treats as one search: "house painter"
     and "house painting" match in every month. Two phrases whose 24 months are identical
     are counted once, so the same people are never added up twice.
     """
-    newest = Counter(max(months) for months in series.values() if months)
-    if not newest:
+    seen: set[tuple[int, ...]] = set()
+    rows: list[tuple[str, tuple[int, ...]]] = []
+    for phrase in phrases:
+        months = series.get(phrase, {})
+        if any(period not in months for period in periods):
+            continue  # incomplete history: leave out, never fill in
+        values = tuple(months[period] for period in periods)
+        if any(values) and values in seen:
+            continue
+        seen.add(values)
+        rows.append((phrase, values))
+    return rows
+
+
+def _last_year_average(values: tuple[int, ...]) -> int:
+    return round(sum(values[12:]) / 12)
+
+
+def count_searches(series: dict[str, dict[str, int]], phrases: Iterable[str]) -> dict[str, int]:
+    """{search: average a month over the latest 12 months}, duplicates left out."""
+    periods = _newest_periods(series)
+    if not periods:
         return {}
-    periods = _periods_ending(newest.most_common(1)[0][0])
+    rows = _distinct_searches(series, phrases, periods)
+    return {phrase: _last_year_average(values) for phrase, values in rows}
+
+
+def build_groups(
+    series: dict[str, dict[str, int]], location_slug: str
+) -> dict[str, SearchGroup]:
+    """Turn {search: {period: count}} into one SearchGroup per trade."""
+    periods = _newest_periods(series)
+    if not periods:
+        return {}
 
     groups: dict[str, SearchGroup] = {}
-    for slug, phrases in SEARCH_GROUPS.items():
-        counted: dict[tuple[int, ...], str] = {}
-        rows: list[tuple[str, tuple[int, ...]]] = []
-        for phrase in phrases:
-            months = series.get(phrase, {})
-            if any(period not in months for period in periods):
-                continue  # incomplete history: leave out, never fill in
-            values = tuple(months[period] for period in periods)
-            if any(values) and values in counted:
-                continue
-            counted[values] = phrase
-            rows.append((phrase, values))
+    for slug in SEARCH_GROUPS:
+        rows = _distinct_searches(series, searches_for(slug, location_slug), periods)
         if not rows:
             continue
         keywords: list[dict[str, Any]] = [
-            {"keyword": phrase, "monthly_searches": round(sum(values[12:]) / 12)}
+            {"keyword": phrase, "monthly_searches": _last_year_average(values)}
             for phrase, values in rows
         ]
         keywords.sort(key=lambda k: k["monthly_searches"], reverse=True)
@@ -100,7 +128,11 @@ def build_groups(series: dict[str, dict[str, int]]) -> dict[str, SearchGroup]:
     return groups
 
 
-def city_groups(geo_target_id: str, today: date) -> dict[str, SearchGroup]:
-    phrases = list(dict.fromkeys(p for group in SEARCH_GROUPS.values() for p in group))
+def city_groups(location_slug: str, today: date) -> dict[str, SearchGroup]:
+    phrases = list(
+        dict.fromkeys(p for slug in SEARCH_GROUPS for p in searches_for(slug, location_slug))
+    )
     start, end = month_window(today)
-    return build_groups(fetch_monthly_series(phrases, geo_target_id, start, end))
+    return build_groups(
+        fetch_monthly_series(phrases, GEO_TARGETS[location_slug], start, end), location_slug
+    )

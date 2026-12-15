@@ -9,15 +9,19 @@ from __future__ import annotations
 import logging
 import os
 import time
+from collections.abc import Callable
 from typing import Any
 
 from psycopg.types.json import Json
 
 from engine.ai.provider import AnalysisRequest, get_provider
 from engine.collectors import build_collectors
-from engine.collectors.base import MarketRef
+from engine.collectors.base import CollectorResult, MarketRef
 from engine.collectors.google_ads_forecast import NAME as FORECAST_NAME
 from engine.collectors.google_ads_forecast import collect_budget_forecast
+from engine.collectors.google_ads_jobs import NAME as JOBS_NAME
+from engine.collectors.google_ads_jobs import collect_job_mix
+from engine.collectors.google_ads_taxonomy import PLACE_COVERS
 from engine.config import settings
 from engine.db import Conn, require
 from engine.enums import (
@@ -109,20 +113,22 @@ def _market_searches(collected: dict[SignalKey, list[dict[str, Any]]]) -> list[d
     return [{**k, "average_cpc": prices.get(k["keyword"])} for k in demand.get("keywords", [])]
 
 
-def _budget_forecast(
-    conn: Conn, run_id: str, market: MarketRef, searches: list[dict[str, Any]]
+def _context(
+    conn: Conn,
+    run_id: str,
+    market: MarketRef,
+    name: str,
+    collect: Callable[[], CollectorResult | None],
 ) -> dict[str, Any] | None:
     """Optional context (04 §9). It can never fail a run or change the score."""
-    if not searches:
-        return None
     try:
-        result = collect_budget_forecast(market, searches)
+        result = collect()
     except Exception as exc:
-        log.warning("budget forecast raised: %s", exc)
+        log.warning("%s raised: %s", name, exc)
         return None
     if result is None:
         return None
-    _store_evidence(conn, run_id, market.market_id, result, FORECAST_NAME)
+    _store_evidence(conn, run_id, market.market_id, result, name)
     return result.payload
 
 
@@ -197,7 +203,12 @@ def execute_run(conn: Conn, run_id: str) -> str:
             )
 
     searches = _market_searches(collected)
-    budget = _budget_forecast(conn, run_id, market, searches)
+    budget = jobs = None
+    if searches:  # only live Demand evidence lists its searches
+        budget = _context(
+            conn, run_id, market, FORECAST_NAME, lambda: collect_budget_forecast(market, searches)
+        )
+        jobs = _context(conn, run_id, market, JOBS_NAME, lambda: collect_job_mix(market))
 
     conn.execute(
         "UPDATE research_runs SET spend_cents=%s WHERE id=%s",
@@ -427,6 +438,7 @@ def execute_run(conn: Conn, run_id: str) -> str:
                 "slug": run["location_slug"],
                 "display_name": run["location_name"],
                 "granularity": run["granularity"],
+                "covers": PLACE_COVERS.get(run["location_slug"]),
             },
         },
         normalised=normalised,
@@ -457,6 +469,7 @@ def execute_run(conn: Conn, run_id: str) -> str:
         data_age_hours=0.0,
         searches=searches,
         budget=budget,
+        jobs=jobs,
     )
 
     conn.execute(

@@ -6,6 +6,10 @@ ratio is a proxy for how much a job is worth: advertisers bid roughly in line
 with what a customer is worth to them. It also reflects advertiser competition,
 which is why the scorer caps this signal's confidence (07 §6.5).
 
+Each trade is priced on its main search with and without the place name ("plumber" and
+"plumber darwin"), and the busier one counts for more. In a small city Google often has a
+price only for the search that names the place.
+
 The trade and its whole basket are priced in ONE Google Ads request.
 """
 
@@ -16,32 +20,44 @@ import statistics
 from decimal import Decimal
 
 from engine.collectors.base import Collector, CollectorResult, MarketRef
-from engine.collectors.google_ads import fetch_keywords_metrics
+from engine.collectors.google_ads import (
+    KeywordMetrics,
+    fetch_keywords_metrics,
+    weighted_average,
+)
 from engine.collectors.google_ads_taxonomy import (
     GEO_TARGETS,
+    PLACE_NAMES,
     SEARCH_GROUPS,
     SERVICE_KEYWORDS,
+    main_searches,
+    searches_for,
 )
 from engine.enums import EvidenceStatus, SignalKey
 
 # Comparison basket. Changing this list changes every Customer Value score, so bump
-# BASKET_VERSION whenever it changes; the version is stored with each piece of
-# evidence. v2 (2026-12-15) uses "house painter": plain "painter" also matches art.
-BASKET_VERSION = "v2"
-CPC_BASKET: tuple[str, ...] = (
-    "electrician",
-    "plumber",
-    "carpenter",
-    "house painter",
-    "roofer",
-    "landscaper",
-    "house cleaning",
-    "pest control",
-    "locksmith",
-    "air conditioning repair",
-    "concreter",
-    "tiler",
-)
+# BASKET_VERSION whenever it changes; the version is stored with each piece of evidence.
+# v2 (2026-12-15) uses "house painter": plain "painter" also matches art. v3 (2026-12-15)
+# adds each trade's main search with the place name.
+BASKET_VERSION = "v3"
+# Priced for comparison only: Dvantora doesn't research these two.
+EXTRA_TRADES: tuple[str, ...] = ("concreter", "tiler")
+
+
+def basket_searches(location_slug: str) -> dict[str, tuple[str, str]]:
+    """{trade's main search: (without, with) the place name} for the 12 trades."""
+    place = PLACE_NAMES[location_slug][0]
+    return {
+        **{SERVICE_KEYWORDS[slug]: main_searches(slug, location_slug) for slug in SEARCH_GROUPS},
+        **{trade: (trade, f"{trade} {place}") for trade in EXTRA_TRADES},
+    }
+
+
+def _price(searches: tuple[str, str], metrics: dict[str, KeywordMetrics]) -> float | None:
+    """Average price per click over a trade's main searches, or None without a price."""
+    found = [metrics[s] for s in searches if s in metrics and metrics[s].average_cpc > 0]
+    return weighted_average((m.average_cpc, m.avg_monthly_searches) for m in found)
+
 
 # Fewer priced basket trades than this and the median isn't trustworthy.
 MIN_BASKET_SIZE = 8
@@ -72,9 +88,9 @@ class GoogleAdsCustomerValueCollector(Collector):
 
     def collect(self, market: MarketRef) -> list[CollectorResult]:
         keyword = SERVICE_KEYWORDS.get(market.service_slug)
-        geo_target_id = GEO_TARGETS.get(market.location_slug)
+        geo_target_ids = GEO_TARGETS.get(market.location_slug)
 
-        if keyword is None or geo_target_id is None:
+        if keyword is None or geo_target_ids is None:
             # Unsupported market: never call Google.
             return [
                 self._absent(
@@ -83,24 +99,27 @@ class GoogleAdsCustomerValueCollector(Collector):
                 )
             ]
 
+        basket = basket_searches(market.location_slug)
         # The trade is compared against the OTHER trades, never partly itself.
-        basket = [k for k in CPC_BASKET if k != keyword]
-        request_hash = _hash(self.vendor, "value", BASKET_VERSION, keyword, geo_target_id)
+        own = basket.pop(keyword)
+        request_hash = _hash(self.vendor, "value", BASKET_VERSION, keyword, *geo_target_ids)
 
         # The trade's other searches are priced too, for the report only.
-        group = SEARCH_GROUPS[market.service_slug]
-        extra = [k for k in group if k != keyword and k not in basket]
-        metrics = fetch_keywords_metrics([keyword, *basket, *extra], geo_target_id)
-        by_keyword = {m.keyword.strip().lower(): m for m in metrics}
+        group = searches_for(market.service_slug, market.location_slug)
+        wanted = dict.fromkeys([*own, *(s for pair in basket.values() for s in pair), *group])
+        metrics = {
+            m.keyword.strip().lower(): m
+            for m in fetch_keywords_metrics(list(wanted), geo_target_ids)
+        }
 
-        target = by_keyword.get(keyword)
-        if target is None or target.average_cpc <= 0:
+        cpc = _price(own, metrics)
+        if cpc is None:
             return [self._absent(request_hash, "no_cpc_for_service", keyword=keyword)]
 
         priced = {
-            k: by_keyword[k].average_cpc
-            for k in basket
-            if k in by_keyword and by_keyword[k].average_cpc > 0
+            trade: price
+            for trade, searches in basket.items()
+            if (price := _price(searches, metrics)) is not None
         }
         if len(priced) < MIN_BASKET_SIZE:
             return [
@@ -123,18 +142,22 @@ class GoogleAdsCustomerValueCollector(Collector):
                 request_hash=request_hash,
                 # Aggregates only — no business identities — so no retention limit.
                 payload={
-                    "cpc": target.average_cpc,
+                    "cpc": round(cpc, 6),
                     "cpc_basket_median": round(median, 6),
                     "keyword": keyword,
+                    "searches_priced": [
+                        s for s in own if s in metrics and metrics[s].average_cpc > 0
+                    ],
                     "basket_version": BASKET_VERSION,
                     "basket_size": len(priced),
                     "search_prices": {
-                        k: round(by_keyword[k].average_cpc, 2)
+                        k: round(metrics[k].average_cpc, 2)
                         for k in group
-                        if k in by_keyword and by_keyword[k].average_cpc > 0
+                        if k in metrics and metrics[k].average_cpc > 0
                     },
                     "basket": [
-                        {"keyword": k, "average_cpc": cpc} for k, cpc in priced.items()
+                        {"keyword": trade, "average_cpc": round(price, 6)}
+                        for trade, price in priced.items()
                     ],
                 },
                 cost_cents=Decimal("0"),

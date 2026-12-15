@@ -17,26 +17,24 @@ from decimal import Decimal
 from typing import Any
 
 from engine.collectors.base import CollectorResult, MarketRef
-from engine.collectors.google_ads import fetch_clicks_forecast
+from engine.collectors.google_ads import fetch_clicks_forecast, weighted_average
 from engine.collectors.google_ads_groups import utc_today
 from engine.collectors.google_ads_taxonomy import GEO_TARGETS, KEYWORD_SET_VERSION
 from engine.enums import EvidenceStatus
 
 ENDPOINT = "KeywordPlanIdeaService.GenerateKeywordForecastMetrics"
 NAME = "google_ads.budget_forecast"
-MONTHLY_BUDGETS_AUD = (1000, 2500, 5000)
+MONTHLY_BUDGETS_AUD = (500, 1000, 2500, 5000)
 FORECAST_DAYS = 30
 
 
 def typical_click_price(keywords: list[dict[str, Any]]) -> float | None:
     """Average price per click, weighted by how often each search is made."""
-    priced = [
+    return weighted_average(
         (float(k["average_cpc"]), int(k["monthly_searches"]))
         for k in keywords
-        if k.get("average_cpc") and k.get("monthly_searches")
-    ]
-    weight = sum(searches for _, searches in priced)
-    return sum(cpc * searches for cpc, searches in priced) / weight if weight else None
+        if k.get("average_cpc")
+    )
 
 
 def collect_budget_forecast(
@@ -49,9 +47,9 @@ def collect_budget_forecast(
     `keywords` are the market's counted searches with `monthly_searches` and
     `average_cpc`, already collected for Demand and Customer value.
     """
-    geo_target_id = GEO_TARGETS.get(market.location_slug)
+    geo_target_ids = GEO_TARGETS.get(market.location_slug)
     price = typical_click_price(keywords)
-    if geo_target_id is None or price is None:
+    if geo_target_ids is None or price is None:
         return None
 
     phrases = [str(k["keyword"]) for k in keywords]
@@ -61,22 +59,25 @@ def collect_budget_forecast(
     options = []
     for budget in MONTHLY_BUDGETS_AUD:
         forecast = fetch_clicks_forecast(
-            phrases, geo_target_id, budget / FORECAST_DAYS, start, end
+            phrases, geo_target_ids, budget / FORECAST_DAYS, start, end
         )
         if forecast is None:
             continue
         spend = min(float(budget), forecast.cost)
         low, high = sorted((spend / price, forecast.clicks))
+        # Too few people search for this to spend the whole budget.
+        demand_limited = forecast.cost < budget * 0.95
         options.append(
             {
                 "budget": budget,
                 "expected_spend": round(spend),
                 "clicks_low": round(low),
                 "clicks_high": round(high),
-                # Too few people search for this to spend the whole budget.
-                "demand_limited": forecast.cost < budget * 0.95,
+                "demand_limited": demand_limited,
             }
         )
+        if demand_limited:
+            break  # a bigger budget would buy the same clicks
     if not options:
         return None
 

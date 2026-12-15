@@ -6,6 +6,7 @@
   <section class="dv-section dv-report">
     <p class="eyebrow">Opportunity report</p>
     <h1 class="dv-title">{{ report.market.service.display_name }} — {{ report.market.location.display_name }}</h1>
+    {% if report.market.location.covers %}<p class="dv-note">{{ report.market.location.covers }}</p>{% endif %}
 
     {# Data-source banner: never let example data pass as a real measurement (00 §7). #}
     {% if view.data_mode == "example" %}
@@ -103,6 +104,35 @@
         </tbody>
       </table>
       <p class="dv-note">Google rounds these counts. Prices are in Australian dollars.</p>
+    {% endif %}
+
+    {% if report.jobs and report.jobs.jobs %}
+      {% set place = report.market.location.display_name.split(",")[0] %}
+      <h2 class="dv-h2">Jobs people look for</h2>
+      <p>
+        {% if report.jobs.ranked_by == "local" %}
+          Listed by how often people in {{ place }} search for each job.
+        {% else %}
+          Too few people in {{ place }} search for single jobs to rank them reliably, so this is
+          listed by searches across all of Australia.
+        {% endif %}
+      </p>
+      <table class="dv-table">
+        <thead><tr><th>Job</th><th>Share across Australia</th><th>{{ place }}, a month</th></tr></thead>
+        <tbody>
+          {% for j in report.jobs.jobs %}
+            <tr>
+              <td>{{ j.job }}<br><span class="dv-note">such as "{{ j.examples|join('", "') }}"</span></td>
+              <td>{{ "%.0f"|format(j.national_share * 100) }}%</td>
+              <td>{{ j.local_searches|about }}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="dv-note">
+        A guide from five searches per job. It shows what people type into Google, not how many
+        jobs businesses are called out for. Many people search only for the trade, whatever the job.
+      </p>
     {% endif %}
 
     <h2 class="dv-h2">The six signals</h2>

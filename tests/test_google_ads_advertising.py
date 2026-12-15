@@ -26,15 +26,18 @@ BRISBANE_PLUMBING = MarketRef(
 
 
 def _fake(ci: int | None):
-    def fake(keyword: str, geo_target_id: str, language_id: str = "1000"):
-        return KeywordMetrics(
-            keyword=keyword,
-            avg_monthly_searches=4400,
-            competition_index=ci,
-            average_cpc=52.48,
-            low_top_of_page_bid=13.29,
-            high_top_of_page_bid=56.13,
-        )
+    def fake(keywords: list[str], geo_target_ids, language_id: str = "1000"):
+        return [
+            KeywordMetrics(
+                keyword=keyword,
+                avg_monthly_searches=4400,
+                competition_index=ci,
+                average_cpc=52.48,
+                low_top_of_page_bid=13.29,
+                high_top_of_page_bid=56.13,
+            )
+            for keyword in keywords
+        ]
 
     return fake
 
@@ -49,7 +52,7 @@ def _score(ci: int) -> float:
 
 
 def test_collects_competition_index_as_advertising_evidence(monkeypatch):
-    monkeypatch.setattr(adv, "fetch_keyword_metrics", _fake(41))
+    monkeypatch.setattr(adv, "fetch_keywords_metrics", _fake(41))
     [result] = adv.GoogleAdsAdvertisingCollector().collect(BRISBANE_PLUMBING)
     assert result.status is EvidenceStatus.OK
     assert result.vendor == "google_ads"
@@ -58,8 +61,34 @@ def test_collects_competition_index_as_advertising_evidence(monkeypatch):
     assert result.payload["competition_index"] == 41
 
 
+def test_searches_with_and_without_the_city_are_pooled_by_volume(monkeypatch):
+    monkeypatch.setattr(
+        adv,
+        "fetch_keywords_metrics",
+        lambda keywords, geos: [
+            KeywordMetrics("plumber", 100, 20, 1.0, 1.0, 1.0),
+            KeywordMetrics("plumber brisbane", 300, 60, 1.0, 1.0, 1.0),
+        ],
+    )
+    [result] = adv.GoogleAdsAdvertisingCollector().collect(BRISBANE_PLUMBING)
+    assert result.payload["competition_index"] == 50
+
+
+def test_a_search_google_cannot_measure_is_left_out_not_counted_as_zero(monkeypatch):
+    monkeypatch.setattr(
+        adv,
+        "fetch_keywords_metrics",
+        lambda keywords, geos: [
+            KeywordMetrics("plumber", 100, None, 1.0, 1.0, 1.0),
+            KeywordMetrics("plumber brisbane", 300, 60, 1.0, 1.0, 1.0),
+        ],
+    )
+    [result] = adv.GoogleAdsAdvertisingCollector().collect(BRISBANE_PLUMBING)
+    assert result.payload["competition_index"] == 60
+
+
 def test_missing_competition_index_is_unavailable_not_zero(monkeypatch):
-    monkeypatch.setattr(adv, "fetch_keyword_metrics", _fake(None))
+    monkeypatch.setattr(adv, "fetch_keywords_metrics", _fake(None))
     [result] = adv.GoogleAdsAdvertisingCollector().collect(BRISBANE_PLUMBING)
     assert result.status is EvidenceStatus.ABSENT
     assert result.payload["reason"] == "no_competition_index"
@@ -69,7 +98,7 @@ def test_unmapped_market_never_calls_google(monkeypatch):
     def must_not_call(*args, **kwargs):
         raise AssertionError("Google Ads must not be called for unmapped markets")
 
-    monkeypatch.setattr(adv, "fetch_keyword_metrics", must_not_call)
+    monkeypatch.setattr(adv, "fetch_keywords_metrics", must_not_call)
     richmond = MarketRef(
         market_id="m2",
         market_key="plumbing@au-vic-richmond",

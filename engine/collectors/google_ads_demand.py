@@ -1,7 +1,7 @@
-"""Google Ads collector for the Demand signal (04 §4.1, method 1.3).
+"""Google Ads collector for the Demand signal (04 §4.1, method 1.4).
 
-Demand is the monthly average, over the latest 12 months, of ten searches people use
-to hire this trade in this city, with duplicates removed.
+Demand is the monthly average, over the latest 12 months, of the searches people use to
+hire this trade in this place, with and without the place name, duplicates removed.
 """
 
 from __future__ import annotations
@@ -17,6 +17,7 @@ from engine.collectors.google_ads_taxonomy import (
     GEO_TARGETS,
     KEYWORD_SET_VERSION,
     SEARCH_GROUPS,
+    searches_for,
 )
 from engine.enums import EvidenceStatus, SignalKey
 
@@ -46,17 +47,15 @@ class GoogleAdsDemandCollector(Collector):
         )
 
     def collect(self, market: MarketRef) -> list[CollectorResult]:
-        phrases = SEARCH_GROUPS.get(market.service_slug)
-        geo_target_id = GEO_TARGETS.get(market.location_slug)
         today = self._today()
         request_hash = _hash(
             self.vendor, "demand", KEYWORD_SET_VERSION, market.market_key, f"{today:%Y-%m}"
         )
-        if phrases is None or geo_target_id is None:
+        if market.service_slug not in SEARCH_GROUPS or market.location_slug not in GEO_TARGETS:
             # Unsupported market: never call Google.
             return [self._absent(request_hash, "google_ads_market_not_mapped")]
 
-        group = city_groups(geo_target_id, today).get(market.service_slug)
+        group = city_groups(market.location_slug, today).get(market.service_slug)
         if group is None:
             return [self._absent(request_hash, "no_search_history")]
 
@@ -72,7 +71,9 @@ class GoogleAdsDemandCollector(Collector):
                     "measure": "search_group",
                     "keyword_set_version": KEYWORD_SET_VERSION,
                     "searches_counted": len(group.keywords),
-                    "searches_requested": len(phrases),
+                    "searches_requested": len(
+                        searches_for(market.service_slug, market.location_slug)
+                    ),
                     "period_start": group.periods[12],
                     "period_end": group.periods[-1],
                     "keywords": group.keywords,

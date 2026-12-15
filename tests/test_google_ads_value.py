@@ -54,7 +54,7 @@ def _metrics(keyword: str, cpc: float) -> KeywordMetrics:
 
 
 def _fake_fetch(prices: dict[str, float], calls: list[list[str]]):
-    def fake(keywords: list[str], geo_target_id: str, language_id: str = "1000"):
+    def fake(keywords: list[str], geo_target_ids, language_id: str = "1000"):
         calls.append(list(keywords))
         return [_metrics(k, prices[k]) for k in keywords if k in prices]
 
@@ -75,8 +75,46 @@ def test_prices_trade_against_basket_median_in_one_request(monkeypatch):
     p = result.payload
     assert p["cpc"] == 52.48
     assert p["cpc_basket_median"] == statistics.median(BASKET_CPCS.values())
-    assert p["basket_version"] == "v2"
+    assert p["basket_version"] == "v3"
+    assert p["searches_priced"] == ["plumber"]
     assert p["basket_size"] == 11
+
+
+def test_searches_with_and_without_the_city_are_pooled_by_volume(monkeypatch):
+    def fake(keywords, geo_target_ids, language_id="1000"):
+        volumes = {"plumber": 100, "plumber brisbane": 300}
+        prices = {"plumber": 40.0, "plumber brisbane": 80.0, **BASKET_CPCS}
+        return [
+            KeywordMetrics(k, volumes.get(k, 1000), 50, prices[k], 1.0, 2.0)
+            for k in keywords
+            if k in prices
+        ]
+
+    monkeypatch.setattr(value, "fetch_keywords_metrics", fake)
+    [result] = value.GoogleAdsCustomerValueCollector().collect(BRISBANE_PLUMBING)
+    assert result.payload["cpc"] == pytest.approx(70.0)  # (40 x 100 + 80 x 300) / 400
+    assert result.payload["searches_priced"] == ["plumber", "plumber brisbane"]
+
+
+def test_a_small_city_is_priced_on_searches_naming_it(monkeypatch):
+    """In Darwin, Google often has no price for "plumber" but does for "plumber darwin"."""
+    prices = {"plumber darwin": 18.0}
+    for general, named in value.basket_searches("au-nt-darwin").values():
+        prices.setdefault(named, 9.0)
+        prices[general] = 0.0
+    monkeypatch.setattr(value, "fetch_keywords_metrics", _fake_fetch(prices, []))
+    darwin = MarketRef("m3", "plumbing@au-nt-darwin", "plumbing", "au-nt-darwin", "Plumbing")
+    [result] = value.GoogleAdsCustomerValueCollector().collect(darwin)
+    assert result.status is EvidenceStatus.OK
+    assert (result.payload["cpc"], result.payload["cpc_basket_median"]) == (18.0, 9.0)
+
+
+def test_basket_is_twelve_trades():
+    basket = value.basket_searches("au-qld-brisbane")
+    assert len(basket) == 12
+    assert "house painter" in basket
+    assert "painter" not in basket
+    assert basket["tiler"] == ("tiler", "tiler brisbane")
 
 
 def test_trade_is_excluded_from_its_own_basket(monkeypatch):
