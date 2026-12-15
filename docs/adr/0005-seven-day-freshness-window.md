@@ -68,3 +68,10 @@ A recent run is also reused only if every signal in it carries the current
 returning the older one as if it were current would mislead. In live mode, a signal with
 no source yet is recorded with vendor `none`, which stops runs that filled it with
 example data from being reused.
+
+## Amendment — 2026-12-15: never reuse a run where a source failed
+
+If Google failed while a report was being made, its gaps were kept and returned for a week,
+although a second try minutes later would usually have filled them. A run with any `error`
+evidence row is no longer reused. A signal that is `absent` still allows reuse, because
+asking again would give the same answer.

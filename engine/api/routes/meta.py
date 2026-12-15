@@ -7,9 +7,12 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from engine.collectors.base import SOURCE_PROBLEMS
 from engine.collectors.google_ads_taxonomy import GEO_TARGETS, SEARCH_GROUPS
+from engine.config import settings
 from engine.db import connection
 from engine.markets import resolver
+from engine.pipeline import source_check
 
 router = APIRouter()
 
@@ -49,6 +52,29 @@ def supported_markets() -> dict[str, Any]:
             (list(GEO_TARGETS),),
         ).fetchall()
     return {"services": services, "locations": locations}
+
+
+@router.get("/sources/status")
+def source_status() -> dict[str, Any]:
+    """The latest daily check of each live source (05 §8.3). Empty before the first one."""
+    if settings.collector_mode == "fixture":
+        return {"items": []}
+    with connection() as conn:
+        last = source_check.latest(conn)
+    if last is None:
+        return {"items": []}
+    return {
+        "items": [
+            {
+                "source": last["source"],
+                "ok": last["ok"],
+                "reason": last["reason"],
+                "message": SOURCE_PROBLEMS.get(last["reason"] or ""),
+                "checked_at": last["checked_at"].isoformat(),
+                "age_hours": round(float(last["age_hours"]), 2),
+            }
+        ]
+    }
 
 
 @router.post("/markets/resolve")

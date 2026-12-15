@@ -15,6 +15,7 @@ import math
 from dataclasses import dataclass
 from typing import Any
 
+from engine.collectors.base import SOURCE_PROBLEMS
 from engine.config import settings
 from engine.enums import NOT_CONNECTED, SignalBand, SignalKey
 
@@ -76,6 +77,9 @@ GRANULARITY_PENALTY: dict[str, float] = {
 }
 
 
+MISSING_FIGURE = "the source left out a figure this score needs"
+
+
 @dataclass(frozen=True)
 class Normalised:
     signal: SignalKey
@@ -131,6 +135,14 @@ def _percent(change: float) -> str:
     return f"{'rose' if change > 0 else 'fell'} {whole}%"
 
 
+def _missing(p: dict[str, Any], *figures: str) -> bool:
+    """True when the evidence lacks a figure its score depends on.
+
+    A missing figure must never be filled with a guess: a guess scores like a measurement.
+    """
+    return any(p.get(figure) is None for figure in figures)
+
+
 def unavailable(signal: SignalKey, reason: str) -> Normalised:
     """05 §6.1 rule 1: a missing signal is present with score None, never omitted."""
     name = signal.value.replace("_", " ").capitalize()
@@ -145,6 +157,7 @@ def unavailable(signal: SignalKey, reason: str) -> Normalised:
             notes="Not measured yet: Dvantora has no live source for this signal. "
             "It is left out of the score.",
         )
+    problem = SOURCE_PROBLEMS.get(reason)
     return Normalised(
         signal=signal,
         score=None,
@@ -152,12 +165,16 @@ def unavailable(signal: SignalKey, reason: str) -> Normalised:
         confidence=0.0,
         inputs={},
         headline=f"{name} unavailable",
-        notes=f"Source unavailable during this run ({reason}); excluded from the score.",
+        notes=f"Source unavailable during this run. {problem} It is left out of the score."
+        if problem
+        else f"Source unavailable during this run ({reason}); excluded from the score.",
     )
 
 
 def _demand(p: dict[str, Any]) -> Normalised:
-    searches = float(p.get("monthly_searches", 0))
+    if _missing(p, "monthly_searches"):
+        return unavailable(SignalKey.DEMAND, MISSING_FIGURE)
+    searches = float(p["monthly_searches"])
     score = _log_scale(searches, DEMAND_FLOOR, DEMAND_CEILING)
     inputs: dict[str, Any] = {
         "monthly_searches": searches,
@@ -197,9 +214,11 @@ def _demand(p: dict[str, Any]) -> Normalised:
 
 def _competition(p: dict[str, Any]) -> Normalised:
     """Higher score = easier to enter (04 §4.2)."""
-    aggregator_share = float(p.get("aggregator_share", 0.5))
-    paid_slots = float(p.get("paid_slots", 0))
-    distinct_domains = float(p.get("distinct_domains", 10))
+    if _missing(p, "aggregator_share", "paid_slots", "distinct_domains"):
+        return unavailable(SignalKey.COMPETITION, MISSING_FIGURE)
+    aggregator_share = float(p["aggregator_share"])
+    paid_slots = float(p["paid_slots"])
+    distinct_domains = float(p["distinct_domains"])
     concentration = _clamp(1.0 - distinct_domains / 10.0, 0.0, 1.0)
 
     difficulty = (
@@ -272,7 +291,9 @@ def _advertising(p: dict[str, Any]) -> Normalised:
     # Live Google Ads evidence carries competition_index, not an advertiser count.
     if "competition_index" in p and "advertiser_count" not in p:
         return _advertising_slot_fill(p)
-    count = float(p.get("advertiser_count", 0))
+    if _missing(p, "advertiser_count"):
+        return unavailable(SignalKey.ADVERTISING, MISSING_FIGURE)
+    count = float(p["advertiser_count"])
     growth = float(p.get("advertiser_growth_90d", 0.0))
 
     position = math.log(count + 1.0) / math.log(ADVERTISER_CEILING + 1.0)
@@ -311,7 +332,9 @@ def _advertising(p: dict[str, Any]) -> Normalised:
 
 def _density(p: dict[str, Any], population: int | None) -> Normalised:
     """Saturating (04 §4.4). Prefers per-capita; records which path was used."""
-    count = float(p.get("business_count", 0))
+    if _missing(p, "business_count"):
+        return unavailable(SignalKey.DENSITY, MISSING_FIGURE)
+    count = float(p["business_count"])
 
     if population:
         per_10k = count / population * 10_000.0
@@ -391,7 +414,9 @@ def _trends(p: dict[str, Any], market_granularity: str | None) -> Normalised:
     relative = p.get("measure") == "relative_yoy"
     if relative and p.get("yoy_slope") is None:
         return unavailable(SignalKey.TRENDS, "no search trend from Google Ads")
-    slope = float(p.get("yoy_slope", 0.0))
+    if _missing(p, "yoy_slope"):
+        return unavailable(SignalKey.TRENDS, MISSING_FIGURE)
+    slope = float(p["yoy_slope"])
     score = _clamp(VALUE_MIDPOINT + slope * TREND_SLOPE_GAIN)
 
     growing_at = TREND_RELATIVE_GROWING_AT if relative else TREND_GROWING_AT

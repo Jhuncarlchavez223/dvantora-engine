@@ -36,6 +36,9 @@ Copy-Item .env.example .env
 
 Then fill in the `GOOGLE_ADS_` settings in `.env`. Never commit that file.
 
+The first page shows whether Google Ads is answering. The worker checks once a day, and
+hourly after a failure.
+
 ## Refresh every market
 
 ```powershell

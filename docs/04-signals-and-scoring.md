@@ -78,6 +78,9 @@ All curves output 0–100 where **higher is more attractive to the buyer**. This
 inverts the plain-language sense of one signal: a high *Competition* sub-score means
 competition is *weak*, and report wording must reflect that.
 
+**A missing figure is never filled in.** If evidence lacks a figure its curve needs, the
+signal is unavailable. A default would score like a real measurement.
+
 ### 4.1 Demand — logarithmic, monotonic
 
 ```

@@ -8,6 +8,26 @@ from typing import Any, Protocol
 
 from engine.enums import EvidenceStatus, SignalKey
 
+# Why a source failed, in words for the person reading the app. Each key is stored as the
+# reason on the evidence row and the stage.
+SOURCE_PROBLEMS: dict[str, str] = {
+    "google_unavailable": "Google didn't answer. This is usually temporary, so try again "
+    "in a few minutes.",
+    "google_limit_reached": "Google's limit on requests was reached. Try again later.",
+    "google_sign_in_failed": "Google refused Dvantora's sign-in, so the Google Ads "
+    "connection needs to be renewed.",
+    "google_error": "Google couldn't complete the request.",
+    "source_error": "The data source failed in a way Dvantora didn't expect.",
+}
+
+
+class SourceUnavailable(Exception):
+    """A source failed, as opposed to answering that it has no data."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(detail or reason)
+        self.reason = reason
+
 
 @dataclass(frozen=True)
 class MarketRef:

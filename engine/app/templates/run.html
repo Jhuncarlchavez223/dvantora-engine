@@ -20,6 +20,10 @@
       {{ status_labels.get(run.status, run.status) }}
     </p>
 
+    {% if failure %}
+      <div class="dv-alert" role="alert"><p>{{ failure }}</p></div>
+    {% endif %}
+
     {% if reused %}
       <p class="dv-note">
         Recent research for this market was reused, so no new data was collected.
@@ -44,7 +48,7 @@
 
     {% if has_report %}
       <p><a class="btn btn-primary" href="/app/runs/{{ run.run_id }}/report">View report</a></p>
-    {% else %}
+    {% elif run.poll_after_ms %}
       <p class="dv-note">This page refreshes every few seconds until the run finishes.</p>
     {% endif %}
     <p><a class="btn btn-ghost" href="/app">Research another market</a></p>

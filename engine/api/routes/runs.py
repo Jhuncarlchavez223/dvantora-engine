@@ -224,10 +224,9 @@ def get_evidence(
 def cancel_run(run_id: str) -> dict[str, Any]:
     with connection() as conn:
         account = current_account(conn)
-        run = _load_run_or_404(conn, run_id, account["id"])
-        if run["status"] in {s.value for s in TERMINAL_STATUSES}:
+        _load_run_or_404(conn, run_id, account["id"])
+        if not queue.cancel(conn, run_id):
             raise invalid_request("Run is already finished.")
-        queue.set_status(conn, run_id, RunStatus.CANCELLED)
         conn.commit()
     return {"run_id": run_id, "status": RunStatus.CANCELLED.value}
 
@@ -291,7 +290,8 @@ def compare_markets(
     """The newest comparable report per market, best score first (05 §8.1).
 
     Only reports built without example data, and scored by the current method, can be
-    compared fairly. Anything else is left out.
+    compared fairly. Anything else is left out. A report where a source failed is used
+    only when the market has no better one.
     """
     with connection() as conn:
         account = current_account(conn)
@@ -319,7 +319,10 @@ def compare_markets(
                                    WHERE e.run_id = r.id AND e.vendor = 'fixture')
                   AND NOT EXISTS (SELECT 1 FROM signals g
                                    WHERE g.run_id = r.id AND g.method_version <> %(method)s)
-                ORDER BY r.market_id, r.completed_at DESC
+                ORDER BY r.market_id,
+                         EXISTS (SELECT 1 FROM evidence e
+                                  WHERE e.run_id = r.id AND e.status = 'error'),
+                         r.completed_at DESC
             ) latest
             ORDER BY opportunity_score DESC, market_key
             """,

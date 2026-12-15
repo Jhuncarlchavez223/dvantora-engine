@@ -20,7 +20,7 @@ from engine.enums import RunTrigger
 from engine.errors import ApiError
 from engine.markets import resolver
 from engine.pipeline import queue
-from engine.pipeline.worker import execute_run
+from engine.pipeline.worker import process
 
 
 def queue_all(refresh: bool = False) -> int:
@@ -51,8 +51,7 @@ def run_queue() -> None:
             conn.commit()
         if claimed is None:
             return
-        with db.connection() as conn:
-            print(claimed["id"], execute_run(conn, str(claimed["id"])), flush=True)
+        print(claimed["id"], process(claimed), flush=True)
 
 
 if __name__ == "__main__":

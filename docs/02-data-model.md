@@ -144,7 +144,7 @@ about the wrong market — the worst failure this product can have.
 | `trigger` | `run_trigger` NOT NULL | `user` / `forced_refresh` / `scheduled` / `system` |
 | `requested_at` | `timestamptz` NOT NULL DEFAULT `now()` | |
 | `started_at` / `completed_at` | `timestamptz` NULL | |
-| `claimed_at` | `timestamptz` NULL | Set when a worker claims it |
+| `claimed_at` | `timestamptz` NULL | Set when a worker claims it, and renewed at every step |
 | `claimed_by` | `text` NULL | Worker instance id, for stuck-run recovery |
 | `attempt` | `int` NOT NULL DEFAULT 0 | |
 | `budget_cents` | `int` NOT NULL | Per-run ceiling (`07` §8) |
@@ -173,7 +173,9 @@ WHERE id = (
 ```
 
 **Stuck-run recovery:** a run in a non-terminal state whose `claimed_at` is
-older than a configured lease is returned to `queued` by a reaper. Without this,
+older than a configured lease is returned to `queued` by a reaper, up to three attempts in
+all, then failed as `too_many_attempts`. A worker checks before every write that the run is
+still its own (same `attempt`, not cancelled) and stops if not. Without this,
 one worker crash strands a run forever.
 
 ### 3.7 `run_stages`
@@ -213,8 +215,10 @@ The asset. Append-only.
 | `cost_cents` | `numeric(8,4)` NOT NULL DEFAULT 0 | |
 | `request_hash` | `text` NOT NULL | Ties the row to its `source_cache` entry |
 
-**`status='absent'` is the mechanism for fail-soft** (`01-architecture.md` §5). A
-collector that fails writes an `absent` row with the reason. Scoring sees an
+**`absent` and `error` are the mechanism for fail-soft** (`01-architecture.md` §5).
+`absent` means the source answered and has no data, or no source exists. `error` means the
+source failed, so trying again may fill the gap: a run with an `error` row is never reused
+(ADR-0005). Both carry the reason. Scoring sees an
 explicit absence rather than missing data, and the report can state which
 signals were unavailable — required by `00-overview.md` §7.
 
@@ -305,6 +309,20 @@ delivery failure can never fail a run.
 | `last_error` | `text` NULL | |
 
 With no webhook URLs configured, rows accumulate and are pruned. Nothing breaks.
+
+### 3.14 `source_checks`
+
+The worker asks Google Ads one small question a day, and every hour after a failure. The
+app's first page shows the latest result, so an expired sign-in is noticed before someone's
+research fails.
+
+| Column | Type | Notes |
+|---|---|---|
+| `id` | `bigint` PK | |
+| `source` | `text` NOT NULL | `google_ads` |
+| `ok` | `boolean` NOT NULL | |
+| `reason` | `text` NULL | Why it failed, from `SOURCE_PROBLEMS` |
+| `checked_at` | `timestamptz` NOT NULL DEFAULT `now()` | |
 
 ---
 

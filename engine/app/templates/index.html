@@ -39,6 +39,16 @@
       {% for l in supported.locations %}{{ l.display_name.split(",")[0] }}{{ ", " if not loop.last }}{% endfor %}.
     </p>
 
+    {% for s in sources %}
+      {% if s.ok %}
+        <p class="dv-note">Google Ads connection: working. Last checked {{ s.age }}.</p>
+      {% else %}
+        <div class="dv-alert" role="alert">
+          <p><strong>Google Ads isn't working.</strong> {{ s.message }} Last checked {{ s.age }}.</p>
+        </div>
+      {% endif %}
+    {% endfor %}
+
     {% if error %}
       <div class="dv-alert" role="alert">
         <p>{{ error }}</p>

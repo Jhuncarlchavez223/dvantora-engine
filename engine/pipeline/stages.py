@@ -15,6 +15,22 @@ def initialise(conn: Conn, run_id: str) -> None:
         )
 
 
+def clear_attempt(conn: Conn, run_id: str) -> None:
+    """Remove what an attempt that died left behind, so a retry never doubles it (01 §5)."""
+    conn.execute("DELETE FROM evidence WHERE run_id=%s", (run_id,))
+    conn.execute("DELETE FROM run_stages WHERE run_id=%s", (run_id,))
+
+
+def close(conn: Conn, run_id: str, running_becomes: StageStatus) -> None:
+    """Settle the stages of a run that stopped early, so none looks busy forever."""
+    conn.execute(
+        "UPDATE run_stages SET finished_at=now(), "
+        "status=CASE WHEN status='running' THEN %s::stage_status ELSE 'skipped' END "
+        "WHERE run_id=%s AND status IN ('pending','running')",
+        (running_becomes.value, run_id),
+    )
+
+
 def start(conn: Conn, run_id: str, stage: RunStage) -> None:
     conn.execute(
         "UPDATE run_stages SET status='running', started_at=now() WHERE run_id=%s AND stage=%s",

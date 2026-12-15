@@ -8,8 +8,15 @@ from psycopg.types.json import Json
 
 from engine.config import settings
 from engine.db import Conn, require
-from engine.enums import RunStatus, RunTrigger
+from engine.enums import ACTIVE_STATUSES, RunStatus, RunTrigger, StageStatus
 from engine.errors import run_in_progress
+from engine.pipeline import stages
+
+ACTIVE = [status.value for status in ACTIVE_STATUSES]
+
+
+class RunStopped(Exception):
+    """The run was cancelled, or handed to another worker, while this one was busy."""
 
 
 def find_fresh_run(
@@ -27,7 +34,7 @@ def find_fresh_run(
     current scoring method qualifies.
 
     A run scored by an older method is never reused: the two scores would not mean
-    the same thing.
+    the same thing. Nor is a run where a source failed: trying again may fill the gap.
     """
     required = required_sources or {}
     signals = list(required)
@@ -51,6 +58,9 @@ def find_fresh_run(
           AND NOT EXISTS (
               SELECT 1 FROM signals s
               WHERE s.run_id = r.id AND s.method_version <> %s
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM evidence e WHERE e.run_id = r.id AND e.status = 'error'
           )
         ORDER BY r.completed_at DESC
         LIMIT 1
@@ -125,8 +135,69 @@ def claim_next(conn: Conn, worker_id: str) -> dict[str, Any] | None:
     ).fetchone()
 
 
+def keep_claim(conn: Conn, run_id: str, attempt: int) -> None:
+    """Confirm the run is still this worker's, and renew its lease.
+
+    Called before every write, so a cancelled run stops at the next step. It also locks
+    the run until the next commit, so a cancel can't slip in halfway through a write.
+    """
+    held = conn.execute(
+        "UPDATE research_runs SET claimed_at = now() WHERE id = %s AND attempt = %s "
+        "AND status IN ('collecting','scoring','analyzing') RETURNING id",
+        (run_id, attempt),
+    ).fetchone()
+    if held is None:
+        raise RunStopped(run_id)
+
+
+def cancel(conn: Conn, run_id: str) -> bool:
+    """Cancel an unfinished run. False when it had already finished."""
+    row = conn.execute(
+        "UPDATE research_runs SET status = 'cancelled', completed_at = now() "
+        "WHERE id = %s AND status::text = ANY(%s) RETURNING id",
+        (run_id, ACTIVE),
+    ).fetchone()
+    if row is None:
+        return False
+    stages.close(conn, run_id, StageStatus.SKIPPED)
+    return True
+
+
+def fail(conn: Conn, run_id: str, attempt: int, error_code: str, error_detail: str) -> bool:
+    """Fail a run that can't continue. False when it is no longer this attempt's run."""
+    row = conn.execute(
+        "UPDATE research_runs SET status = 'failed', completed_at = now(), "
+        "error_code = %s, error_detail = %s "
+        "WHERE id = %s AND attempt = %s AND status::text = ANY(%s) RETURNING id",
+        (error_code, error_detail, run_id, attempt, ACTIVE),
+    ).fetchone()
+    if row is None:
+        return False
+    stages.close(conn, run_id, StageStatus.FAILED)
+    emit_event(conn, "run.failed", {"run_id": run_id, "reason": error_code})
+    return True
+
+
 def reap_stuck(conn: Conn) -> int:
-    """02 §3.6 — without this, one worker crash strands a run forever."""
+    """02 §3.6 — without this, one worker crash strands a run forever.
+
+    A run that has already used all its attempts is failed instead of queued again.
+    """
+    worn_out = conn.execute(
+        "SELECT id, attempt FROM research_runs "
+        "WHERE status IN ('collecting','scoring','analyzing') AND attempt >= %s "
+        "AND claimed_at < now() - make_interval(secs => %s) FOR UPDATE SKIP LOCKED",
+        (settings.run_max_attempts, settings.run_lease_seconds),
+    ).fetchall()
+    for row in worn_out:
+        fail(
+            conn,
+            str(row["id"]),
+            row["attempt"],
+            "too_many_attempts",
+            f"the worker stopped during all {row['attempt']} attempts",
+        )
+
     rows = conn.execute(
         """
         UPDATE research_runs

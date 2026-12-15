@@ -316,7 +316,7 @@ class _FakeClient:
             generate_keyword_historical_metrics=self._answer,
         )
 
-    def _answer(self, request):
+    def _answer(self, request, timeout):
         self.sent += 1
         return SimpleNamespace(results=self.results)
 
@@ -372,7 +372,7 @@ def test_temporary_failures_are_retried(monkeypatch):
     monkeypatch.setattr(gads.time, "sleep", waits.append)
     attempts = iter([_google_error(gads.grpc.StatusCode.RESOURCE_EXHAUSTED), None])
 
-    def method(request):
+    def method(request, timeout):
         failure = next(attempts)
         if failure:
             raise failure
@@ -385,11 +385,11 @@ def test_temporary_failures_are_retried(monkeypatch):
 def test_permanent_failures_are_not_retried(monkeypatch):
     calls = []
 
-    def method(request):
+    def method(request, timeout):
         calls.append(request)
         raise _google_error(gads.grpc.StatusCode.PERMISSION_DENIED)
 
-    with pytest.raises(gads.GoogleAdsException):
+    with pytest.raises(gads.SourceUnavailable):
         gads._call(method, "request")
     assert len(calls) == 1
 
@@ -398,10 +398,10 @@ def test_retries_stop_eventually(monkeypatch):
     monkeypatch.setattr(gads.time, "sleep", lambda seconds: None)
     calls = []
 
-    def method(request):
+    def method(request, timeout):
         calls.append(request)
         raise _google_error(gads.grpc.StatusCode.UNAVAILABLE)
 
-    with pytest.raises(gads.GoogleAdsException):
+    with pytest.raises(gads.SourceUnavailable):
         gads._call(method, "request")
     assert len(calls) == gads.MAX_ATTEMPTS

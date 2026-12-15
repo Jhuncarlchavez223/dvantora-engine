@@ -41,6 +41,8 @@ class Settings(BaseSettings):
 
     # 02 §3.6
     run_lease_seconds: int = 900
+    # A run that keeps killing its worker stops being retried after this many attempts.
+    run_max_attempts: int = 3
 
     # 04-signals-and-scoring.md v1.0 starting priors; recalibrate after ~30 real runs.
     weights_version: str = "1.0"

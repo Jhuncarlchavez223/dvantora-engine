@@ -5,7 +5,8 @@ from __future__ import annotations
 import random
 import threading
 import time
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import date
 from typing import Any
@@ -13,17 +14,31 @@ from typing import Any
 import grpc
 from google.ads.googleads.client import GoogleAdsClient
 from google.ads.googleads.errors import GoogleAdsException
+from google.api_core.exceptions import GoogleAPICallError
+from google.auth.exceptions import GoogleAuthError, TransportError
 
+from engine.collectors.base import SourceUnavailable
 from engine.config import settings
 
 # Google allows one keyword-planning request per second per account.
 MIN_INTERVAL_SECONDS = 1.1
 MAX_ATTEMPTS = 4
-RETRYABLE = {
-    grpc.StatusCode.RESOURCE_EXHAUSTED,
-    grpc.StatusCode.UNAVAILABLE,
-    grpc.StatusCode.DEADLINE_EXCEEDED,
-    grpc.StatusCode.INTERNAL,
+# Google's library waits forever unless it is told not to.
+TIMEOUT_SECONDS = 60.0
+
+UNAVAILABLE = "google_unavailable"
+LIMIT_REACHED = "google_limit_reached"
+SIGN_IN_FAILED = "google_sign_in_failed"
+REJECTED = "google_error"
+# Worth trying again: the next attempt can succeed without anyone changing anything.
+TEMPORARY = {UNAVAILABLE, LIMIT_REACHED}
+REASONS = {
+    grpc.StatusCode.RESOURCE_EXHAUSTED: LIMIT_REACHED,
+    grpc.StatusCode.UNAVAILABLE: UNAVAILABLE,
+    grpc.StatusCode.DEADLINE_EXCEEDED: UNAVAILABLE,
+    grpc.StatusCode.INTERNAL: UNAVAILABLE,
+    grpc.StatusCode.UNAUTHENTICATED: SIGN_IN_FAILED,
+    grpc.StatusCode.PERMISSION_DENIED: SIGN_IN_FAILED,
 }
 # Demand and Trends need the same response, so keep it briefly.
 SERIES_CACHE_SECONDS = 600
@@ -67,16 +82,38 @@ def _optional_int(message: Any, field: str) -> int | None:
     return int(getattr(message, field)) if present else None
 
 
+@contextmanager
+def _named_failures() -> Iterator[None]:
+    """Turn the three kinds of error Google's library raises into one we can explain.
+
+    A refused request arrives as GoogleAdsException, a dropped connection as
+    GoogleAPICallError, and an expired sign-in as GoogleAuthError.
+    """
+    try:
+        yield
+    except GoogleAdsException as exc:
+        reason = REASONS.get(exc.error.code(), REJECTED)
+        raise SourceUnavailable(reason, str(exc)) from exc
+    except GoogleAPICallError as exc:
+        reason = REASONS.get(exc.grpc_status_code, REJECTED)
+        raise SourceUnavailable(reason, str(exc)) from exc
+    except TransportError as exc:  # the sign-in server could not be reached
+        raise SourceUnavailable(UNAVAILABLE, str(exc)) from exc
+    except GoogleAuthError as exc:
+        raise SourceUnavailable(SIGN_IN_FAILED, str(exc)) from exc
+
+
 def _client() -> GoogleAdsClient:
     # Build the Google Ads client from Dvantora's local environment settings.
-    return GoogleAdsClient.load_from_dict(
-        {
-            "client_id": settings.google_ads_client_id,
-            "client_secret": settings.google_ads_client_secret,
-            "refresh_token": settings.google_ads_refresh_token,
-            "use_proto_plus": True,
-        }
-    )
+    with _named_failures():
+        return GoogleAdsClient.load_from_dict(
+            {
+                "client_id": settings.google_ads_client_id,
+                "client_secret": settings.google_ads_client_secret,
+                "refresh_token": settings.google_ads_refresh_token,
+                "use_proto_plus": True,
+            }
+        )
 
 
 def _call(method: Callable[..., Any], request: Any) -> Any:
@@ -90,9 +127,10 @@ def _call(method: Callable[..., Any], request: Any) -> Any:
                 time.sleep(wait)
             _last_call = time.monotonic()
         try:
-            return method(request=request)
-        except GoogleAdsException as exc:
-            if attempt >= MAX_ATTEMPTS or exc.error.code() not in RETRYABLE:
+            with _named_failures():
+                return method(request=request, timeout=TIMEOUT_SECONDS)
+        except SourceUnavailable as exc:
+            if attempt >= MAX_ATTEMPTS or exc.reason not in TEMPORARY:
                 raise
         time.sleep(2**attempt + random.random())
         attempt += 1

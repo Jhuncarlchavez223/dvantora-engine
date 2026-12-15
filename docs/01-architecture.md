@@ -214,7 +214,12 @@ sequenceDiagram
   per-source; business listings and search volume change slowly, ad activity
   does not. Users can force a fresh run. This is a configuration value, never a
   literal in pipeline code.
-- **Idempotency.** Retrying a stage never duplicates evidence rows.
+- **Idempotency.** Retrying a stage never duplicates evidence rows. A retry first removes
+  what the attempt that died left behind.
+- **Every step is committed as it finishes.** The app shows progress, a cancelled run stops
+  at its next step, and no database transaction stays open while a source is being asked.
+  Scoring, writing and the final status are one transaction, so a report is never half there.
+- **Every outside request has a time limit**, and only temporary failures are retried.
 
 ---
 

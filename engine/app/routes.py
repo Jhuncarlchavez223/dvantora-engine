@@ -24,11 +24,12 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from engine.api.deps import current_account
-from engine.api.routes.meta import supported_markets
+from engine.api.routes.meta import source_status, supported_markets
 from engine.api.routes.runs import compare_markets as api_compare_markets
 from engine.api.routes.runs import get_report as api_get_report
 from engine.api.routes.runs import get_run as api_get_run
 from engine.api.routes.runs import list_runs as api_list_runs
+from engine.collectors.base import SOURCE_PROBLEMS
 from engine.db import connection
 from engine.errors import ApiError
 from engine.pipeline.start import start_run
@@ -87,9 +88,28 @@ STATUS_LABELS: dict[str, str] = {
     "analyzing": "Writing analysis",
     "complete": "Complete",
     "partial": "Complete — some signals unavailable",
-    "failed": "Failed — not enough evidence to score",
+    "failed": "Failed",
     "cancelled": "Cancelled",
 }
+
+# What went wrong and what it means, for a run with no report.
+FAILURE_MESSAGES: dict[str, str] = {
+    **SOURCE_PROBLEMS,
+    "insufficient_evidence": "There wasn't enough evidence to score this market honestly, "
+    "so Dvantora didn't make up a score.",
+    "worker_error": "Something went wrong inside Dvantora. The worker's log has the details.",
+    "too_many_attempts": "Dvantora stopped partway through every attempt, so it gave up. "
+    "The worker's log has the details.",
+}
+
+
+def _age(hours: float) -> str:
+    """"just now", "5 minutes ago", "3 hours ago" or "2 days ago"."""
+    for size, unit in ((24.0, "day"), (1.0, "hour"), (1 / 60, "minute")):
+        count = int(hours / size)
+        if count >= 1:
+            return f"{count} {unit}{'' if count == 1 else 's'} ago"
+    return "just now"
 
 
 def _render_home(
@@ -110,6 +130,7 @@ def _render_home(
             "error": error,
             "candidates": candidates or [],
             "supported": supported_markets(),
+            "sources": [{**s, "age": _age(s["age_hours"])} for s in source_status()["items"]],
         },
         status_code=status_code,
     )
@@ -170,7 +191,7 @@ def create_run_from_form(
 
 @router.get("/app/runs/{run_id}", response_class=HTMLResponse)
 def run_page(request: Request, run_id: str, reused: bool = False) -> Response:
-    """Status of one run and its ten stages. Live updating comes next."""
+    """Status of one run and its ten stages."""
     try:
         uuid.UUID(run_id)
     except ValueError:
@@ -190,6 +211,7 @@ def run_page(request: Request, run_id: str, reused: bool = False) -> Response:
             "stage_labels": STAGE_LABELS,
             "status_labels": STATUS_LABELS,
             "has_report": run["status"] in REPORT_STATUSES,
+            "failure": FAILURE_MESSAGES.get(run["error_code"] or ""),
         },
     )
 

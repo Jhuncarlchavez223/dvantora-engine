@@ -1,11 +1,15 @@
 """Run executor. Collect -> score -> analyse -> finalise (01 §5).
 
-Fail-soft is the governing rule: a collector that fails records an `absent`
-evidence row, the run continues, and the report declares the gap.
+Fail-soft is the governing rule: a collector that fails records an `error` evidence
+row, the run continues, and the report declares the gap.
+
+Every step is committed as it finishes, so the app can show progress and a cancelled run
+stops at its next step. Nothing is left open in the database while Google is being asked.
 """
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import time
@@ -16,14 +20,18 @@ from psycopg.types.json import Json
 
 from engine.ai.provider import AnalysisRequest, get_provider
 from engine.collectors import build_collectors
-from engine.collectors.base import CollectorResult, MarketRef
+from engine.collectors.base import (
+    CollectorResult,
+    MarketRef,
+    SourceUnavailable,
+)
 from engine.collectors.google_ads_forecast import NAME as FORECAST_NAME
 from engine.collectors.google_ads_forecast import collect_budget_forecast
 from engine.collectors.google_ads_jobs import NAME as JOBS_NAME
 from engine.collectors.google_ads_jobs import collect_job_mix
 from engine.collectors.google_ads_taxonomy import PLACE_COVERS
 from engine.config import settings
-from engine.db import Conn, require
+from engine.db import Conn, connection, require
 from engine.enums import (
     NOT_CONNECTED,
     SIGNAL_STAGES,
@@ -33,7 +41,7 @@ from engine.enums import (
     SignalKey,
     StageStatus,
 )
-from engine.pipeline import queue, stages
+from engine.pipeline import queue, source_check, stages
 from engine.report import build as build_report
 from engine.signals.normalise import Normalised, normalise, unavailable
 from engine.signals.score import InsufficientEvidence, compute
@@ -105,6 +113,21 @@ def _store_evidence(
     )
 
 
+def _failure(
+    signal: SignalKey | None, name: str, vendor: str, market: MarketRef, exc: Exception
+) -> CollectorResult:
+    """The evidence row for a source that failed, so the gap has a recorded cause."""
+    return CollectorResult(
+        signal=signal,
+        status=EvidenceStatus.ERROR,
+        vendor=vendor,
+        endpoint=name,
+        request_hash=hashlib.sha256(f"{name}|{market.market_key}".encode()).hexdigest()[:32],
+        payload={"reason": exc.reason if isinstance(exc, SourceUnavailable) else "source_error"},
+        error=str(exc),
+    )
+
+
 def _market_searches(collected: dict[SignalKey, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """The searches counted for Demand, with the click prices found for Customer value."""
     demand = next(iter(collected.get(SignalKey.DEMAND, [])), {})
@@ -116,6 +139,7 @@ def _market_searches(collected: dict[SignalKey, list[dict[str, Any]]]) -> list[d
 def _context(
     conn: Conn,
     run_id: str,
+    attempt: int,
     market: MarketRef,
     name: str,
     collect: Callable[[], CollectorResult | None],
@@ -125,48 +149,66 @@ def _context(
         result = collect()
     except Exception as exc:
         log.warning("%s raised: %s", name, exc)
-        return None
+        result = _failure(None, name, "google_ads", market, exc)
     if result is None:
         return None
+    queue.keep_claim(conn, run_id, attempt)
     _store_evidence(conn, run_id, market.market_id, result, name)
-    return result.payload
+    conn.commit()
+    return result.payload if result.status is EvidenceStatus.OK else None
 
 
 def execute_run(conn: Conn, run_id: str) -> str:
+    """Work through a claimed run and return its final status."""
+    try:
+        return _execute(conn, run_id)
+    except queue.RunStopped:
+        conn.rollback()
+        row = conn.execute(
+            "SELECT status::text AS status FROM research_runs WHERE id=%s", (run_id,)
+        ).fetchone()
+        status = str(require(row, "run")["status"])
+        log.info("run %s stopped early: it is now %s", run_id, status)
+        return status
+
+
+def _execute(conn: Conn, run_id: str) -> str:
     run = _load_run(conn, run_id)
     if run is None:
         raise ValueError(f"run {run_id} not found")
+    attempt = int(run["attempt"])
+    queue.keep_claim(conn, run_id, attempt)
 
     market = _market_ref(run)
+    stages.clear_attempt(conn, run_id)
     stages.initialise(conn, run_id)
 
     stages.start(conn, run_id, RunStage.RESOLVE)
     stages.finish(conn, run_id, RunStage.RESOLVE, StageStatus.OK)
+    conn.commit()
 
     # ---------------------------------------------------------------- collect
     collected: dict[SignalKey, list[dict[str, Any]]] = {}
     failures: dict[SignalKey, str] = {}
+    problems: list[str] = []  # sources that failed, not ones that had no data
     spend = 0.0
 
     for collector in build_collectors():
         stage = SIGNAL_STAGES[collector.signal]
+        queue.keep_claim(conn, run_id, attempt)
         stages.start(conn, run_id, stage)
+        conn.commit()
 
+        detail = None
         try:
             results = collector.collect(market)
         except Exception as exc:  # A collector must never end the run.
             log.warning("collector %s raised: %s", collector.name, exc)
-            failures[collector.signal] = "collector_exception"
-            stages.finish(
-                conn,
-                run_id,
-                stage,
-                StageStatus.FAILED,
-                "collector_exception",
-                str(exc),
-            )
-            continue
+            vendor = getattr(collector, "vendor", "unknown")
+            results = [_failure(collector.signal, collector.name, vendor, market, exc)]
+            detail = str(exc)
 
+        queue.keep_claim(conn, run_id, attempt)
         ok_payloads = []
 
         for result in results:
@@ -188,6 +230,8 @@ def execute_run(conn: Conn, run_id: str) -> str:
                     "reason",
                     result.status.value,
                 )
+                if result.status is EvidenceStatus.ERROR:
+                    problems.append(failures[collector.signal])
 
         if ok_payloads:
             collected[collector.signal] = ok_payloads
@@ -200,16 +244,26 @@ def execute_run(conn: Conn, run_id: str) -> str:
                 stage,
                 StageStatus.SKIPPED if reason == NOT_CONNECTED else StageStatus.FAILED,
                 reason,
+                detail,
             )
+        conn.commit()
 
     searches = _market_searches(collected)
     budget = jobs = None
     if searches:  # only live Demand evidence lists its searches
         budget = _context(
-            conn, run_id, market, FORECAST_NAME, lambda: collect_budget_forecast(market, searches)
+            conn,
+            run_id,
+            attempt,
+            market,
+            FORECAST_NAME,
+            lambda: collect_budget_forecast(market, searches),
         )
-        jobs = _context(conn, run_id, market, JOBS_NAME, lambda: collect_job_mix(market))
+        jobs = _context(conn, run_id, attempt, market, JOBS_NAME, lambda: collect_job_mix(market))
 
+    # From here nothing waits on an outside service, so the rest is one transaction: the
+    # score, the report and the final status appear together or not at all.
+    queue.keep_claim(conn, run_id, attempt)
     conn.execute(
         "UPDATE research_runs SET spend_cents=%s WHERE id=%s",
         (int(spend), run_id),
@@ -272,13 +326,15 @@ def execute_run(conn: Conn, run_id: str) -> str:
     try:
         score = compute(normalised)
     except InsufficientEvidence as exc:
-        # No score is invented when evidence coverage is too low.
+        # No score is invented when evidence coverage is too low. When a source failed,
+        # say that: "not enough evidence" would wrongly blame the market.
+        error_code = problems[0] if problems else "insufficient_evidence"
         stages.finish(
             conn,
             run_id,
             RunStage.SCORE,
             StageStatus.FAILED,
-            "insufficient_evidence",
+            error_code,
         )
 
         for stage in (RunStage.ANALYZE, RunStage.FINALIZE):
@@ -294,7 +350,7 @@ def execute_run(conn: Conn, run_id: str) -> str:
             run_id,
             RunStatus.FAILED,
             stage=RunStage.SCORE.value,
-            error_code="insufficient_evidence",
+            error_code=error_code,
             error_detail=f"signal coverage {exc.coverage:.2f} below minimum",
         )
 
@@ -303,7 +359,7 @@ def execute_run(conn: Conn, run_id: str) -> str:
             "run.failed",
             {
                 "run_id": run_id,
-                "reason": "insufficient_evidence",
+                "reason": error_code,
             },
         )
 
@@ -525,10 +581,22 @@ def execute_run(conn: Conn, run_id: str) -> str:
     return final.value
 
 
+def process(claimed: dict[str, Any]) -> str:
+    """Work through a claimed run. A crash fails that run, never the worker."""
+    run_id = str(claimed["id"])
+    try:
+        with connection() as conn:
+            return execute_run(conn, run_id)
+    except Exception as exc:
+        log.exception("run %s crashed", run_id)
+        with connection() as conn:
+            queue.fail(conn, run_id, int(claimed["attempt"]), "worker_error", str(exc))
+            conn.commit()
+        return RunStatus.FAILED.value
+
+
 def run_forever(poll_seconds: float = 2.0) -> None:
     """Continuously claim and execute queued research runs."""
-    from engine.db import connection
-
     worker_id = f"worker-{os.getpid()}"
 
     log.info(
@@ -538,38 +606,18 @@ def run_forever(poll_seconds: float = 2.0) -> None:
     )
 
     while True:
-        with connection() as conn:
-            queue.reap_stuck(conn)
-            claimed = queue.claim_next(conn, worker_id)
-            conn.commit()
-
-        if claimed is None:
-            time.sleep(poll_seconds)
-            continue
-
-        with connection() as conn:
-            try:
-                execute_run(
-                    conn,
-                    str(claimed["id"]),
-                )
-            except Exception as exc:
-                conn.rollback()
-
-                log.exception(
-                    "run %s crashed",
-                    claimed["id"],
-                )
-
-                queue.set_status(
-                    conn,
-                    str(claimed["id"]),
-                    RunStatus.FAILED,
-                    error_code="worker_error",
-                    error_detail=str(exc),
-                )
-
+        try:
+            source_check.check_if_due()
+            with connection() as conn:
+                queue.reap_stuck(conn)
+                claimed = queue.claim_next(conn, worker_id)
                 conn.commit()
+            if claimed is not None:
+                process(claimed)
+                continue
+        except Exception:  # for example, the database restarting
+            log.exception("worker problem, trying again shortly")
+        time.sleep(poll_seconds)
 
 
 if __name__ == "__main__":

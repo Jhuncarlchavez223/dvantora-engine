@@ -83,6 +83,7 @@ change. Clients switch on `code`, never on `message`.
 | `POST` | `/runs/{run_id}/cancel` | Cancel a queued or running run |
 | `GET` | `/markets/{market_key}/runs` | History for one market |
 | `GET` | `/markets/supported` | Services and locations with a live data source |
+| `GET` | `/sources/status` | The latest daily check of each live source |
 | `GET` | `/compare` | Newest comparable report per market, best score first |
 
 MVP scope only. No bulk endpoints, no public third-party API
@@ -195,6 +196,17 @@ end the run**; the run continues and lands in `partial` (`02-data-model.md` §5)
 
 Terminal statuses: `complete`, `partial`, `failed`, `cancelled`. On terminal,
 `poll_after_ms` is `null` and the client stops.
+
+A `failed` run carries an `error_code`:
+
+| `error_code` | Meaning |
+|---|---|
+| `insufficient_evidence` | The sources answered, but there is too little to score honestly |
+| `google_unavailable`, `google_limit_reached` | Temporary. Try again later |
+| `google_sign_in_failed` | The Google Ads connection must be renewed |
+| `google_error`, `source_error` | A source failed for another reason |
+| `worker_error` | A fault inside the engine |
+| `too_many_attempts` | The worker died during every attempt |
 
 `ETag` is set; clients should send `If-None-Match` and handle `304`.
 
@@ -360,6 +372,11 @@ compared fairly are returned: no example data, and scored by the current
 | `jobs` | Jobs people look for in `04` §9, or null: `ranked_by` (`local` or `australia`) and `jobs[]` |
 
 ---
+
+### 8.3 `GET /sources/status`
+
+One item per live source: `source`, `ok`, `reason`, `message`, `checked_at`, `age_hours`
+(`02` §3.14). Empty before the first check.
 
 ## 9. Rate limiting and quota
 
