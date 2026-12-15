@@ -26,6 +26,9 @@ ENDPOINT = "KeywordPlanIdeaService.GenerateKeywordForecastMetrics"
 NAME = "google_ads.budget_forecast"
 MONTHLY_BUDGETS_AUD = (500, 1000, 2500, 5000)
 FORECAST_DAYS = 30
+# Google wants a start date that is still in the future in the account's own time zone.
+# No time zone is more than a day ahead of UTC, so two days is always far enough.
+START_IN_DAYS = 2
 
 
 def typical_click_price(keywords: list[dict[str, Any]]) -> float | None:
@@ -53,7 +56,7 @@ def collect_budget_forecast(
         return None
 
     phrases = [str(k["keyword"]) for k in keywords]
-    start = today() + timedelta(days=1)
+    start = today() + timedelta(days=START_IN_DAYS)
     end = start + timedelta(days=FORECAST_DAYS - 1)
 
     options = []

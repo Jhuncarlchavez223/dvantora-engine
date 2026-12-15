@@ -5,6 +5,7 @@
       "payload": {
         "kind": "aggregates",
         "business_count": 128,
+        "typical_per_10k": 0.45,
         "rating_mean": 4.4,
         "review_count_median": 61,
         "share_advertising": 0.28,

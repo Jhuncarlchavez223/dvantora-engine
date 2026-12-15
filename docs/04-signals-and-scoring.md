@@ -2,7 +2,7 @@
 
 **Status:** APPROVED (v1.0 starting priors) — 2026-08-27
 **Prerequisite reading:** `00-overview.md`, `02-data-model.md`, `07-data-sources.md`
-**Implements:** `weights_version = "1.0"`, `method_version = "1.4"` (1.1 added the live Advertising input in §4.3; 1.2 added a live Trends input, replaced in 1.3 before any use beyond testing; 1.3 measures Demand on a group of searches in §4.1 and Trends against other trades in §4.6, and moves the price basket to v2 in §4.5; 1.4 adds searches that name the place to Demand, Trends, Customer value and Advertising, and adds Darwin; weights, thresholds and gates unchanged)
+**Implements:** `weights_version = "1.0"`, `method_version = "1.5"` (1.1 added the live Advertising input in §4.3; 1.2 added a live Trends input, replaced in 1.3 before any use beyond testing; 1.3 measures Demand on a group of searches in §4.1 and Trends against other trades in §4.6, and moves the price basket to v2 in §4.5; 1.4 adds searches that name the place to Demand, Trends, Customer value and Advertising, and adds Darwin; 1.5 compares Business density with what is usual for the trade in §4.4; weights, thresholds and gates unchanged)
 
 This document defines how evidence becomes a number. It is the product.
 
@@ -200,25 +200,34 @@ score = clamp(base)                              no momentum term
 The advertiser-count path above is unchanged and still applies to evidence that
 carries `advertiser_count`.
 
-### 4.4 Business density — saturating, rise then plateau
+### 4.4 Business density — saturating, against what is usual for the trade
 
 ```
-per_10k  = business_count / population × 10000    when population is known
-score    = 100 × per_10k / (per_10k + 0.5)        saturating
-fallback = 100 × ln(count / 5) / ln(400 / 5)      when population is unknown
+per_10k = business_count / population × 10000
+score   = 100 × per_10k / (per_10k + typical_per_10k)
 ```
+
+`typical_per_10k` is the same trade's rate across the comparison places, **from the same
+source**. The usual level scores 50, double scores 67, and half scores 33.
 
 Very few businesses means nobody to sell leads to. Past a point, more businesses stop
-adding value — hence saturation rather than unbounded growth.
+adding value — hence saturation rather than unbounded growth. How hard they make it to win
+belongs to Competition (§4.2), so crowding is not counted twice.
 
-⚠️ `business_count` from map listings is a **sample, not a census**: results are
-capped and include only businesses that chose to appear. Per-capita figures derived
-from it are indicative. The true denominator is official business counts
-(`07 §5.3`); until that is wired in, both paths record which was used in `inputs`
-and say so in `notes`.
+**Why this changed (method 1.5, 2026-12-15).** Methods up to 1.4 used a fixed 0.5 in place of
+`typical_per_10k`. IBISWorld estimates about 28,600 plumbing businesses in Australia, or
+roughly 10 per 10,000 people, which scored 95. Nearly every place would have scored above 90,
+so the signal could not tell markets apart. A fixed number cannot work: trades differ in how
+common they are, and sources differ in how much they count. No live report used the old
+curve, because the signal has never had a live source.
 
-Confidence 0.80 with population, 0.65 without — the fallback is less comparable
-across markets.
+No population, or no usual level, means no score. The old fallback on the plain count is
+gone, because it only measured how big the place was.
+
+⚠️ `business_count` is a **sample, not a census**: it includes only listed businesses.
+Comparing like with like cancels much of that, but not a place that is listed worse than others.
+
+Confidence 0.80 is a ceiling, to be set again for the source when one is connected.
 
 ### 4.5 Customer value — logarithmic ratio, bounded
 
@@ -443,7 +452,8 @@ No weight, threshold or curve was changed on the strength of this.
 range of clicks on the §4.1 searches between two estimates:
 
 1. the budget divided by the average price advertisers have paid, weighted by searches;
-2. Google's own forecast for the same searches at **exact match**.
+2. Google's own forecast for the same searches at **exact match**. It starts two days ahead: Google
+   needs a future date in the account's time zone, which can be a day ahead of UTC.
 
 Broad or phrase matching is not used: for Brisbane plumbing it forecast $8 clicks on
 searches that cost about $67, by including loosely related ones. Where Google forecasts

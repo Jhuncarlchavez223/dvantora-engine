@@ -184,6 +184,39 @@ on §4.1 and §4.2, and the report must not imply Meta ad activity was checked.
 
 ## 5. Signal 4 — Business density
 
+### 5.0 Comparison of sources (checked 2026-12-15) — no source chosen yet
+
+This replaces the recommendation in §5.2, which came before the scraping rule in §3.1.
+
+| | Overture Maps places | ABS business counts | Google Places Aggregate | DataForSEO |
+|---|---|---|---|---|
+| Cost | No charge stated | Free | Pay per request, billing account required | Paid |
+| Our ten trades | All ten are categories | By trade for **states only**; cities are by broad industry | 5 of 10 (no landscaping, cleaning, pest control, air conditioning or carpentry) | Not checked |
+| Keeping the counts | CDLA Permissive 2.0 / Apache 2.0, no limit found | CC BY 4.0 | **Deleted after 30 days**, usable only to calculate our own value | Not checked |
+| Known weakness | Its own guide warns of duplicates and "a high junk rate"; Australian coverage is untested | Includes sole traders; small cells are altered for privacy | Service-area businesses: not stated | Scraped from Google, see §3.1 |
+| Account needed | No | No | Yes | Yes |
+
+**Recommended:** Overture for the city counts, with the ABS state counts as a check on whether
+Overture's share of real businesses is similar from place to place. Trial first: if the
+shares differ widely, the counts say more about listings than about businesses, and the
+source should not be connected.
+
+- **Store totals only, never names.** This also settles the backup question in `02` §6.
+- Overture publishes monthly and keeps each release for at most 60 days, so a stored count
+  must name its release.
+- Categories are in `taxonomy` under `services_and_business > home_service`: `plumbing`,
+  `electrician`, `roofing`, `painting`, `landscaping`, `home_cleaning`,
+  `pest_control_service`, `key_and_locksmith`, `hvac_service`, `carpenter`.
+- ABS data cube 2 has industry class by state. June 2025 is published; June 2026 is due
+  18 December 2026.
+- Populations: ABS dataflow `ABS_ANNUAL_ERP_ASGS2021` is free and needs no key. The area used
+  for population must match the area the businesses are counted in. Brisbane's stored figure
+  (2,568,900) is older than the ABS figure for June 2025 (2,833,524).
+
+Links: [Overture places](https://docs.overturemaps.org/guides/places) ·
+[ABS business counts](https://www.abs.gov.au/statistics/economy/business-indicators/counts-australian-businesses-including-entries-and-exits) ·
+[Google Maps service terms §14](https://cloud.google.com/maps-platform/terms/maps-service-terms)
+
 ### 5.1 ⚠️ Legal constraint that shapes this signal
 
 Google Maps Platform terms are explicit and they directly constrain the data model:
@@ -456,7 +489,7 @@ excerpted elsewhere.
 | 1 | **Ads Transparency coverage for Australia** | If AU is not covered, Signal 3 has no primary source and the design changes |
 | 2 | DataForSEO rate limits per endpoint family | Sets worker concurrency and run wall-clock time |
 | 3 | DataForSEO minimum deposit ($50 vs $1 trial — sources conflict) | Trivial, but affects when you can start testing |
-| 4 | ABS CABEE availability via the Data API | Determines whether the per-capita density denominator is automatable |
+| 4 | ~~ABS CABEE availability via the Data API~~ — **checked 2026-12-15: not in the API's list of datasets.** Published as spreadsheets, by trade for states only (§5.0) | Determines whether the per-capita density denominator is automatable |
 | 5 | Google Trends city-level availability for AU trade terms | Determines whether the fallback rule in §7.1 is the common path or the rare one |
 | 6 | Google Ads API terms re: display to non-advertisers | Only blocks the post-MVP migration in §2.2 |
 | 7 | Google Trends API alpha application submitted | Free; long queue; do it now |

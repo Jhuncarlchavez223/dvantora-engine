@@ -5,7 +5,8 @@ Covers the rule that matters most: example data must never reach a live report.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -215,9 +216,25 @@ def test_forecast_covers_the_next_30_days(live):
     assert result is not None
     assert result.signal is None
     assert (result.payload["period_start"], result.payload["period_end"]) == (
-        "2026-12-16",
-        "2027-01-14",
+        "2026-12-17",
+        "2027-01-15",
     )
+
+
+@pytest.mark.parametrize("zone", ["Australia/Darwin", "Pacific/Kiritimati", "Pacific/Pago_Pago"])
+def test_forecast_starts_in_the_future_wherever_the_account_is(live, zone):
+    """Google refuses a start date that has already arrived in the account's time zone."""
+    from tests.test_google_ads_groups import _market
+
+    searches = [{"keyword": "plumber", "monthly_searches": 100, "average_cpc": 10.0}]
+    for hour in range(24):
+        now = datetime(2026, 12, 15, hour, 59, tzinfo=UTC)
+        result = google_ads_forecast.collect_budget_forecast(
+            _market(), searches, today=now.date
+        )
+        assert result is not None
+        start = date.fromisoformat(result.payload["period_start"])
+        assert start > now.astimezone(ZoneInfo(zone)).date()
 
 
 # --- jobs people look for ---------------------------------------------------

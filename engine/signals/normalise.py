@@ -43,11 +43,12 @@ ADVERTISING_CONFIDENCE = 0.70
 ADVERTISING_SLOT_FILL_CONFIDENCE = 0.60
 
 # --- 04 §4.4 density --------------------------------------------------------
-DENSITY_HALF_SATURATION = 0.5  # businesses per 10k residents at score 50
-DENSITY_FLOOR = 5.0
-DENSITY_CEILING = 400.0
 DENSITY_CONFIDENCE = 0.80
-DENSITY_CONFIDENCE_NO_POPULATION = 0.65
+DENSITY_HEADLINES = {
+    SignalBand.HIGH: "More businesses than usual for a place this size",
+    SignalBand.MODERATE: "About the usual number of businesses for a place this size",
+    SignalBand.LOW: "Fewer businesses than usual for a place this size",
+}
 
 # --- 04 §4.5 customer value -------------------------------------------------
 VALUE_MIDPOINT = 50.0
@@ -331,40 +332,30 @@ def _advertising(p: dict[str, Any]) -> Normalised:
 
 
 def _density(p: dict[str, Any], population: int | None) -> Normalised:
-    """Saturating (04 §4.4). Prefers per-capita; records which path was used."""
-    if _missing(p, "business_count"):
+    """Saturating, against what is usual for the trade (04 §4.4, method 1.5)."""
+    if _missing(p, "business_count", "typical_per_10k"):
         return unavailable(SignalKey.DENSITY, MISSING_FIGURE)
     count = float(p["business_count"])
+    typical = float(p["typical_per_10k"])
+    if not population or typical <= 0:
+        return unavailable(SignalKey.DENSITY, MISSING_FIGURE)
 
-    if population:
-        per_10k = count / population * 10_000.0
-        score = 100.0 * per_10k / (per_10k + DENSITY_HALF_SATURATION)
-        confidence = DENSITY_CONFIDENCE
-        basis = "per_capita"
-        notes = (
-            "Business count is a sample of map listings, not a census; the per-capita "
-            "figure is indicative."
-        )
-    else:
-        per_10k = None
-        score = _log_scale(count, DENSITY_FLOOR, DENSITY_CEILING)
-        confidence = DENSITY_CONFIDENCE_NO_POPULATION
-        basis = "absolute_count"
-        notes = "Population unknown; scored on absolute count, less comparable across markets."
-
+    per_10k = count / population * 10_000.0
+    score = 100.0 * per_10k / (per_10k + typical)
+    band = _band(score)
     return Normalised(
         signal=SignalKey.DENSITY,
-        score=round(_clamp(score), 2),
-        band=_band(score),
-        confidence=confidence,
+        score=round(score, 2),
+        band=band,
+        confidence=DENSITY_CONFIDENCE,
         inputs={
             "business_count": count,
-            "businesses_per_10k": round(per_10k, 3) if per_10k is not None else None,
-            "basis": basis,
+            "businesses_per_10k": round(per_10k, 3),
+            "typical_per_10k": round(typical, 3),
             "rating_mean": p.get("rating_mean"),
         },
-        headline=("Deep pool of local businesses" if score >= 66 else "Thin local business base"),
-        notes=notes,
+        headline=DENSITY_HEADLINES[band],
+        notes="Counts listed businesses, which is a sample and not every business in the area.",
     )
 
 

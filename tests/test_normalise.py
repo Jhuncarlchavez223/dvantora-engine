@@ -94,20 +94,36 @@ def test_advertising_band_follows_growth():
 # --- density (§4.4) --------------------------------------------------------
 
 
-def test_density_saturates_rather_than_growing_without_bound():
-    payload = {"business_count": 200}
-    mid = s(SignalKey.DENSITY, payload, population=100_000)
-    lots = s(SignalKey.DENSITY, {"business_count": 2_000}, population=100_000)
-    assert mid < lots < 100
+def density(per_10k: float, typical: float):
+    payload = {"business_count": per_10k * 10, "typical_per_10k": typical}
+    return normalise(SignalKey.DENSITY, [payload], population=100_000)
 
 
-def test_density_prefers_per_capita_and_records_the_basis():
-    with_pop = normalise(SignalKey.DENSITY, [{"business_count": 128}], population=2_568_900)
-    without = normalise(SignalKey.DENSITY, [{"business_count": 128}], population=None)
-    assert with_pop.inputs["basis"] == "per_capita"
-    assert without.inputs["basis"] == "absolute_count"
-    assert without.confidence < with_pop.confidence
-    assert "sample" in (with_pop.notes or "")
+def test_density_rises_then_levels_off():
+    usual, double, crowded = (density(n, typical=10).score for n in (10, 20, 100))
+    assert usual == 50
+    assert usual < double < crowded < 100
+    assert (double - usual) / 10 > (crowded - double) / 80  # each extra business adds less
+
+
+def test_density_tells_common_and_rare_trades_apart_fairly():
+    """The old curve gave any common trade over 90, however few it had for its kind."""
+    assert density(10, typical=10).score == density(0.5, typical=0.5).score == 50
+    assert density(5, typical=10).score < 34
+    assert density(5, typical=10).headline.startswith("Fewer")
+    assert density(20, typical=10).headline.startswith("More")
+
+
+@pytest.mark.parametrize("population", [None, 0])
+def test_density_needs_a_population(population):
+    payload = {"business_count": 128, "typical_per_10k": 0.5}
+    assert normalise(SignalKey.DENSITY, [payload], population=population).score is None
+
+
+def test_density_needs_the_usual_level():
+    assert normalise(SignalKey.DENSITY, [{"business_count": 128}], population=1000).score is None
+    zero = {"business_count": 128, "typical_per_10k": 0}
+    assert normalise(SignalKey.DENSITY, [zero], population=1000).score is None
 
 
 # --- customer value (§4.5) -------------------------------------------------
