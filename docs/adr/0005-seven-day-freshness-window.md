@@ -60,3 +60,11 @@ check in `engine.pipeline.queue.find_fresh_run`.
 - Changing a signal's source later (for example, adding Places for Business
   Density) automatically stops older runs from being reused for that signal.
 - No database schema change was needed.
+
+## Amendment — 2026-12-15: never reuse a run scored by an older method
+
+A recent run is also reused only if every signal in it carries the current
+`method_version`. Two scores from different methods do not mean the same thing, so
+returning the older one as if it were current would mislead. In live mode, a signal with
+no source yet is recorded with vendor `none`, which stops runs that filled it with
+example data from being reused.

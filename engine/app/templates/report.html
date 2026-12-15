@@ -21,6 +21,14 @@
       </div>
     {% endif %}
 
+    {% if view.data_mode == "live" and view.available_count < view.signals|length %}
+      <div class="dv-banner dv-banner--mixed" role="note">
+        <strong>Real data, {{ view.available_count }} of {{ view.signals|length }} signals.</strong>
+        Every figure below comes from a live source. Signals Dvantora can't measure yet are
+        marked and left out of the score.
+      </div>
+    {% endif %}
+
     {# Headline score. Two decimals on purpose: the verdict is decided from this
        exact value, so rounding it for display could contradict the verdict. #}
     <div class="dv-scorecard">
@@ -54,6 +62,49 @@
       </ul>
     {% endif %}
 
+    {% if report.budget and report.budget.options %}
+      <h2 class="dv-h2">What an ad budget could buy</h2>
+      <p>
+        Estimated clicks over {{ report.budget.period_days }} days from Google search ads on the
+        searches below. A click on these costs about
+        <strong>${{ "{:,.0f}".format(report.budget.typical_cpc) }}</strong> on average.
+      </p>
+      <table class="dv-table">
+        <thead><tr><th>Budget</th><th>Estimated clicks</th><th>Likely to be spent</th></tr></thead>
+        <tbody>
+          {% for o in report.budget.options %}
+            <tr>
+              <td>${{ "{:,}".format(o.budget) }}</td>
+              <td><strong>{% if o.clicks_low == o.clicks_high %}About {{ o.clicks_low }}{% else %}{{ o.clicks_low }} to {{ o.clicks_high }}{% endif %}</strong></td>
+              <td>${{ "{:,}".format(o.expected_spend) }}{% if o.demand_limited %} (not enough searches to spend it all){% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="dv-note">
+        The range runs between two estimates: one uses the average price advertisers have paid
+        for these searches, the other is Google's own forecast. These are clicks to a website,
+        not enquiries or customers, and they are not a promise.
+      </p>
+    {% endif %}
+
+    {% if report.searches %}
+      <h2 class="dv-h2">What people search for</h2>
+      <table class="dv-table">
+        <thead><tr><th>Search</th><th>A month</th><th>Average cost per click</th></tr></thead>
+        <tbody>
+          {% for k in report.searches %}
+            <tr>
+              <td>{{ k.keyword }}</td>
+              <td>{{ k.monthly_searches|about }}</td>
+              <td>{% if k.average_cpc %}${{ "%.2f"|format(k.average_cpc) }}{% else %}Not available{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      <p class="dv-note">Google rounds these counts. Prices are in Australian dollars.</p>
+    {% endif %}
+
     <h2 class="dv-h2">The six signals</h2>
     <div class="dv-signals">
       {% for s in view.signals %}
@@ -61,7 +112,7 @@
           <div class="dv-signal-head">
             <span class="dv-signal-name">{{ s.label }}</span>
             {% if s.score is none %}
-              <span class="dv-signal-score">Unavailable</span>
+              <span class="dv-signal-score">{{ "Not measured yet" if "not measured yet" in s.headline else "Unavailable" }}</span>
             {% else %}
               <span class="dv-signal-score">{{ "%.1f"|format(s.score) }}</span>
             {% endif %}
@@ -79,6 +130,7 @@
             {% endif %}
           </p>
           {% if s.headline and s.score is not none %}<p>{{ s.headline }}</p>{% endif %}
+          {% if s.detail %}<p>{{ s.detail }}</p>{% endif %}
           {% if s.notes %}<p class="dv-note">{{ s.notes }}</p>{% endif %}
         </div>
       {% endfor %}
@@ -111,8 +163,18 @@
 
     {% if report.trend %}
       <h2 class="dv-h2">Trend</h2>
+      {% if view.chart %}
+        <figure class="dv-chart">
+          <svg viewBox="0 0 {{ view.chart.width }} {{ view.chart.height }}" role="img"
+               aria-label="Searches a month from {{ view.chart.first }} to {{ view.chart.last }}, peaking at about {{ view.chart.top|about }}">
+            <line x1="0" y1="{{ view.chart.height }}" x2="{{ view.chart.width }}" y2="{{ view.chart.height }}"></line>
+            <polyline points="{{ view.chart.points }}"></polyline>
+          </svg>
+          <figcaption><span>{{ view.chart.first }}</span><span>Busiest month: about {{ view.chart.top|about }} searches</span><span>{{ view.chart.last }}</span></figcaption>
+        </figure>
+      {% endif %}
       <p>Measured at <strong>{{ {"admin1": "state"}.get(report.trend.granularity, report.trend.granularity) }}</strong> level.</p>
-      {% if report.trend.note %}<p class="dv-note">{{ report.trend.note }}</p>{% endif %}
+      {% if report.trend.note and not view.chart %}<p class="dv-note">{{ report.trend.note }}</p>{% endif %}
     {% endif %}
 
     <h2 class="dv-h2">Sources and method</h2>
@@ -122,7 +184,7 @@
         {% for s in view.signals %}
           <tr>
             <td>{{ s.label }}</td>
-            <td>{{ s.source_labels|join(", ") if s.source_labels else "Unavailable" }}</td>
+            <td>{{ s.source_labels|join(", ") if s.source_labels else ("Not measured yet" if "not measured yet" in s.headline else "Unavailable") }}</td>
           </tr>
         {% endfor %}
       </tbody>
@@ -134,6 +196,10 @@
       {% if report.data_age_hours is not none %}<li>Data age: <strong>{{ "%.1f"|format(report.data_age_hours) }} hours</strong></li>{% endif %}
     </ul>
 
-    <p><a class="btn btn-ghost" href="/app">Research another market</a></p>
+    <p class="dv-actions">
+      <button class="btn btn-primary" type="button" onclick="window.print()">Print or save as PDF</button>
+      <a class="btn btn-ghost" href="/app/compare">Compare markets</a>
+      <a class="btn btn-ghost" href="/app">Research another market</a>
+    </p>
   </section>
 {% endblock %}

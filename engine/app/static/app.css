@@ -30,6 +30,13 @@
   padding-top: 3rem;
   padding-bottom: 4rem;
   max-width: 44rem;
+  margin-inline: auto;
+}
+
+.dv-section > p,
+.dv-reasons,
+.dv-caveats {
+  margin-block: 0.75rem;
 }
 
 .dv-title {
@@ -315,4 +322,108 @@
 .dv-table th {
   font-weight: 500;
   color: var(--ink-3);
+}
+
+/* Comparison */
+.dv-wide {
+  max-width: 68rem;
+}
+
+.dv-scroll {
+  overflow-x: auto;
+}
+
+.dv-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+
+.dv-filters label {
+  display: grid;
+  gap: 0.35rem;
+  font-size: 0.9rem;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+
+.dv-filters select {
+  font: inherit;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-sm);
+  background: var(--paper-raise);
+  color: var(--ink);
+}
+
+/* Trend chart */
+.dv-chart {
+  margin: 1rem 0;
+}
+
+.dv-chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+
+.dv-chart line {
+  stroke: var(--line-strong);
+}
+
+.dv-chart polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2.5;
+  stroke-linejoin: round;
+}
+
+.dv-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 0.4rem;
+  font-size: 0.85rem;
+  color: var(--ink-3);
+}
+
+.dv-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 2.5rem;
+}
+
+@media (max-width: 640px) {
+  .dv-header {
+    flex-wrap: wrap;
+  }
+}
+
+@media print {
+  body {
+    background: #fff;
+  }
+
+  .dv-nav,
+  .dv-actions {
+    display: none;
+  }
+
+  .dv-section {
+    max-width: none;
+    padding-top: 0;
+  }
+
+  .dv-signal,
+  .dv-scorecard,
+  .dv-chart,
+  .dv-table tr {
+    break-inside: avoid;
+  }
+
+  .dv-h2 {
+    break-after: avoid;
+  }
 }

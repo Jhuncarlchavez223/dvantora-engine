@@ -37,7 +37,7 @@
       {% for s in run.stages %}
         <li class="dv-stage dv-stage--{{ s.status }}">
           <span>{{ stage_labels.get(s.stage, s.stage) }}</span>
-          <span class="dv-stage-status">{{ s.status }}</span>
+          <span class="dv-stage-status">{{ "not measured yet" if s.error_code == "not_connected" else s.status }}</span>
         </li>
       {% endfor %}
     </ol>

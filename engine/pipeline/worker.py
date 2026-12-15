@@ -16,9 +16,12 @@ from psycopg.types.json import Json
 from engine.ai.provider import AnalysisRequest, get_provider
 from engine.collectors import build_collectors
 from engine.collectors.base import MarketRef
+from engine.collectors.google_ads_forecast import NAME as FORECAST_NAME
+from engine.collectors.google_ads_forecast import collect_budget_forecast
 from engine.config import settings
 from engine.db import Conn, require
 from engine.enums import (
+    NOT_CONNECTED,
     SIGNAL_STAGES,
     EvidenceStatus,
     RunStage,
@@ -83,7 +86,7 @@ def _store_evidence(
         (
             run_id,
             market_id,
-            result.signal.value,
+            result.signal.value if result.signal else None,
             collector_name,
             result.vendor,
             result.endpoint,
@@ -96,6 +99,31 @@ def _store_evidence(
             result.request_hash,
         ),
     )
+
+
+def _market_searches(collected: dict[SignalKey, list[dict[str, Any]]]) -> list[dict[str, Any]]:
+    """The searches counted for Demand, with the click prices found for Customer value."""
+    demand = next(iter(collected.get(SignalKey.DEMAND, [])), {})
+    value = next(iter(collected.get(SignalKey.CUSTOMER_VALUE, [])), {})
+    prices = value.get("search_prices", {})
+    return [{**k, "average_cpc": prices.get(k["keyword"])} for k in demand.get("keywords", [])]
+
+
+def _budget_forecast(
+    conn: Conn, run_id: str, market: MarketRef, searches: list[dict[str, Any]]
+) -> dict[str, Any] | None:
+    """Optional context (04 §9). It can never fail a run or change the score."""
+    if not searches:
+        return None
+    try:
+        result = collect_budget_forecast(market, searches)
+    except Exception as exc:
+        log.warning("budget forecast raised: %s", exc)
+        return None
+    if result is None:
+        return None
+    _store_evidence(conn, run_id, market.market_id, result, FORECAST_NAME)
+    return result.payload
 
 
 def execute_run(conn: Conn, run_id: str) -> str:
@@ -159,13 +187,17 @@ def execute_run(conn: Conn, run_id: str) -> str:
             collected[collector.signal] = ok_payloads
             stages.finish(conn, run_id, stage, StageStatus.OK)
         else:
+            reason = failures.get(collector.signal, "unavailable")
             stages.finish(
                 conn,
                 run_id,
                 stage,
-                StageStatus.FAILED,
-                failures.get(collector.signal, "unavailable"),
+                StageStatus.SKIPPED if reason == NOT_CONNECTED else StageStatus.FAILED,
+                reason,
             )
+
+    searches = _market_searches(collected)
+    budget = _budget_forecast(conn, run_id, market, searches)
 
     conn.execute(
         "UPDATE research_runs SET spend_cents=%s WHERE id=%s",
@@ -329,6 +361,7 @@ def execute_run(conn: Conn, run_id: str) -> str:
                     "band": n.band.value,
                     "confidence": n.confidence,
                     "headline": n.headline,
+                    "detail": n.detail,
                 }
                 for n in normalised
             ],
@@ -371,6 +404,7 @@ def execute_run(conn: Conn, run_id: str) -> str:
         FROM evidence
         WHERE run_id=%s
           AND status='ok'
+          AND signal IS NOT NULL
         GROUP BY signal, vendor
         """,
         (run_id,),
@@ -421,6 +455,8 @@ def execute_run(conn: Conn, run_id: str) -> str:
             for source in sources
         ],
         data_age_hours=0.0,
+        searches=searches,
+        budget=budget,
     )
 
     conn.execute(

@@ -13,18 +13,33 @@ from __future__ import annotations
 from engine.ai.provider import AnalysisRequest, AnalysisResult
 from engine.enums import ReportGenerator
 
-PROMPT_VERSION = "template-0.2"
+PROMPT_VERSION = "template-0.3"
 
 # 04 §6 — a capped verdict must say why, in plain language.
 GATE_EXPLANATIONS: dict[str, str] = {
     "G1_demand_floor_watch": "Search demand is too low to recommend pursuing this market.",
     "G1_demand_floor_pass": "Search demand is far below the level that makes a market addressable.",
-    "G2_low_confidence": "Overall confidence is low, so the verdict is held at Watch.",
+    "G2_low_confidence": (
+        "There is not enough evidence yet for a Pursue verdict, so Watch is the highest this "
+        "market can reach."
+    ),
     "G3_no_monetisation_evidence": (
         "Neither advertising activity nor customer value could be established, so there "
         "is no evidence this market monetises."
     ),
-    "G4_declining_trend": "Interest in this market is declining, so the verdict is held at Watch.",
+    "G4_declining_trend": (
+        "Interest in this market is declining, so Watch is the highest verdict it can reach."
+    ),
+}
+
+
+SIGNAL_NAMES: dict[str, str] = {
+    "demand": "Demand",
+    "competition": "Competition",
+    "advertising": "Advertising activity",
+    "density": "Business density",
+    "customer_value": "Customer value",
+    "trends": "Trends",
 }
 
 
@@ -42,7 +57,8 @@ class TemplateProvider:
             {
                 "n": i + 1,
                 "title": s["headline"],
-                "body": (
+                "body": s.get("detail")
+                or (
                     f"{s['signal'].replace('_', ' ').capitalize()} scored "
                     f"{s['score']:.0f} of 100 ({s['band']}), with confidence "
                     f"{s['confidence']:.2f}."
@@ -52,8 +68,8 @@ class TemplateProvider:
         ]
 
         summary = (
-            f"{request.market_display_name} scores {request.opportunity_score:.0f} of 100 "
-            f"with overall confidence {request.confidence:.2f}. "
+            f"{request.market_display_name} scores {request.opportunity_score:.0f} of 100, based "
+            f"on {len(ranked)} of {len(request.signals)} signals. "
             f"The strongest signal is {ranked[0]['signal'].replace('_', ' ')} "
             f"({ranked[0]['score']:.0f}); the weakest is "
             f"{ranked[-1]['signal'].replace('_', ' ')} ({ranked[-1]['score']:.0f})."
@@ -68,13 +84,12 @@ class TemplateProvider:
         }.get(request.verdict, "No recommendation available.")
 
         caveats = [
-            "Generated without a language model (template provider).",
-            "Scoring weights are version 1.0 starting priors, to be recalibrated "
-            "after the first real market runs.",
-            "Signal source details are listed in the report provenance.",
+            "This summary is assembled from the measurements by fixed rules, not written by AI.",
+            "The score weights are Dvantora's starting estimates. They have not yet been tested "
+            "against real business results.",
         ]
         caveats += [
-            f"{s.replace('_', ' ').capitalize()} could not be collected for this run."
+            f"{SIGNAL_NAMES.get(s, s)} was not measured and is left out of the score."
             for s in request.missing_signals
         ]
         caveats += [

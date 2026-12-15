@@ -50,7 +50,8 @@ Four screens, matching the approved product design.
 | `GET` | `/app/runs/{run_id}` | Run progress | Full page; embeds the polled fragment |
 | `GET` | `/app/runs/{run_id}/progress` | — | **HTMX fragment**: the stage timeline |
 | `GET` | `/app/runs/{run_id}/report` | Report | Score, signals, businesses, analysis |
-| `GET` | `/app/markets` | Market list | Past runs, comparable |
+| `GET` | `/app/markets` | Market list | Past runs |
+| `GET` | `/app/compare` | Compare markets | Live reports side by side (`05` §8.1) |
 | `GET` | `/app/login` | Login | Supabase-hosted or minimal form |
 | `POST` | `/app/logout` | — | Clears the session cookie |
 

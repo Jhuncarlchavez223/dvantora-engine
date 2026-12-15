@@ -104,6 +104,16 @@ volume makes $0.06 material — roughly 5,000+ runs/month.
 | **Freshness** | Real-time at fetch |
 | **Terms** | DataForSEO operates the collection. Google's own terms prohibit automated querying — using a vendor **transfers** that exposure, it does not eliminate it. This is a deliberate, documented risk acceptance, not an oversight |
 
+> ⚠️ **Do not connect this source without clearing it first (added 2026-12-15).**
+> The [Google Ads API policy](https://support.google.com/adspolicy/answer/6169371) lists
+> "Scraping Google Search or purchasing scraped data" among uses that are not allowed,
+> and says violations can end API access. DataForSEO's search results are collected by
+> scraping Google. Dvantora's four live signals all depend on Google Ads API access, so
+> using both puts them at risk. Ask the
+> [API Compliance team](https://support.google.com/adspolicy/contact/contact_ads_api)
+> first. This affects every DataForSEO source in this document that comes from Google,
+> including §4.1, §5.2 and §7.1.
+
 **Exact data extracted:**
 
 - Count of distinct root domains in the organic top 10

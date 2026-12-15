@@ -28,7 +28,8 @@ class CollectorResult:
     it to 30; aggregates leave it None.
     """
 
-    signal: SignalKey
+    # None for supporting context that is shown but never scored (02 §3.8).
+    signal: SignalKey | None
     status: EvidenceStatus
     vendor: str
     endpoint: str

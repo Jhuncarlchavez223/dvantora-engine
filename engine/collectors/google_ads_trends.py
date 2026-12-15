@@ -1,30 +1,36 @@
-"""Google Ads collector for the Market trends signal (04 §4.6, method 1.2).
+"""Google Ads collector for the Market trends signal (04 §4.6, method 1.3).
 
-Uses Keyword Planner monthly search counts for the service keyword in the
-market's city. Trend = (searches in the latest 12 months ÷ searches in the 12
-months before) − 1. Comparing whole years cancels seasonal swings. Google rounds
-monthly counts into buckets, so the scorer gives this a lower confidence (0.60).
+In December 2026 Google's search counts were down on the year for 48 of the 50 trade
+and city pairs checked, usually by 10-30%. A trade's own change therefore says more
+about Google than about the market. This compares the trade with the other trades in
+the same city:
+
+    relative change = (1 + this trade's change) / (1 + typical change) - 1
+
+Both underlying changes are stored, and the report shows them.
 """
 
 from __future__ import annotations
 
 import hashlib
+import statistics
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import date
 from decimal import Decimal
 
 from engine.collectors.base import Collector, CollectorResult, MarketRef
-from engine.collectors.google_ads import fetch_monthly_searches
-from engine.collectors.google_ads_demand import GEO_TARGETS, SERVICE_KEYWORDS
+from engine.collectors.google_ads_groups import ENDPOINT, city_groups, utc_today
+from engine.collectors.google_ads_taxonomy import (
+    GEO_TARGETS,
+    KEYWORD_SET_VERSION,
+    SEARCH_GROUPS,
+)
 from engine.enums import EvidenceStatus, SignalKey
 
-ENDPOINT = "KeywordPlanIdeaService.GenerateKeywordHistoricalMetrics"
-HISTORY_MONTHS = 24
-# Ask for two spare months: Google's newest month can lag behind the calendar.
-REQUEST_MONTHS = HISTORY_MONTHS + 2
 # Below ~100 searches a month, bucket rounding swamps any real change.
 MIN_YEAR_SEARCHES = 1200
-# Google Ads geo target 1000339 (Brisbane) is a city-level target.
+# Fewer comparison trades than this and "typical" isn't trustworthy.
+MIN_BENCHMARK_TRADES = 5
 GEO_GRANULARITY = "city"
 
 
@@ -33,26 +39,12 @@ def _hash(*parts: str) -> str:
     return hashlib.sha256("|".join(parts).encode()).hexdigest()[:32]
 
 
-def _utc_today() -> date:
-    return datetime.now(UTC).date()
-
-
-YearMonth = tuple[int, int]
-
-
-def month_window(today: date, months: int = REQUEST_MONTHS) -> tuple[YearMonth, YearMonth]:
-    """(start, end) as (year, month): `months` whole months ending last month."""
-    end_index = today.year * 12 + (today.month - 1) - 1  # last complete month
-    start_index = end_index - (months - 1)
-    return (start_index // 12, start_index % 12 + 1), (end_index // 12, end_index % 12 + 1)
-
-
 class GoogleAdsTrendsCollector(Collector):
     signal = SignalKey.TRENDS
     name = "google_ads.trends"
     vendor = "google_ads"
 
-    def __init__(self, today: Callable[[], date] = _utc_today) -> None:
+    def __init__(self, today: Callable[[], date] = utc_today) -> None:
         self._today = today
 
     def _absent(self, request_hash: str, reason: str) -> CollectorResult:
@@ -67,33 +59,32 @@ class GoogleAdsTrendsCollector(Collector):
         )
 
     def collect(self, market: MarketRef) -> list[CollectorResult]:
-        keyword = SERVICE_KEYWORDS.get(market.service_slug)
         geo_target_id = GEO_TARGETS.get(market.location_slug)
-
-        if keyword is None or geo_target_id is None:
-            # Unsupported market: never call Google.
-            return [
-                self._absent(
-                    _hash(self.vendor, "trends", market.service_slug, market.location_slug),
-                    "google_ads_market_not_mapped",
-                )
-            ]
-
-        start, end = month_window(self._today())
+        today = self._today()
         request_hash = _hash(
-            self.vendor, "trends", keyword, geo_target_id, f"{start}", f"{end}"
+            self.vendor, "trends", KEYWORD_SET_VERSION, market.market_key, f"{today:%Y-%m}"
         )
-        series = fetch_monthly_searches(keyword, geo_target_id, start, end)
+        if market.service_slug not in SEARCH_GROUPS or geo_target_id is None:
+            # Unsupported market: never call Google.
+            return [self._absent(request_hash, "google_ads_market_not_mapped")]
 
-        # Newest 24 months Google actually returned.
-        recent = series[-HISTORY_MONTHS:]
-        if len(recent) < HISTORY_MONTHS:
+        groups = city_groups(geo_target_id, today)
+        group = groups.get(market.service_slug)
+        if group is None:
             return [self._absent(request_hash, "trend_history_too_short")]
-
-        prior_12m = sum(value for _, value in recent[:12])
-        last_12m = sum(value for _, value in recent[12:])
-        if min(prior_12m, last_12m) < MIN_YEAR_SEARCHES:
+        if min(group.prior_12m, group.last_12m) < MIN_YEAR_SEARCHES or group.yoy is None:
             return [self._absent(request_hash, "trend_volume_too_low")]
+
+        others = [
+            other.yoy
+            for slug, other in groups.items()
+            if slug != market.service_slug
+            and other.yoy is not None
+            and min(other.prior_12m, other.last_12m) >= MIN_YEAR_SEARCHES
+        ]
+        if len(others) < MIN_BENCHMARK_TRADES:
+            return [self._absent(request_hash, "trend_benchmark_too_small")]
+        benchmark = statistics.median(others)
 
         return [
             CollectorResult(
@@ -103,13 +94,19 @@ class GoogleAdsTrendsCollector(Collector):
                 endpoint=ENDPOINT,
                 request_hash=request_hash,
                 payload={
-                    "yoy_slope": round(last_12m / prior_12m - 1.0, 4),
+                    "measure": "relative_yoy",
+                    "yoy_slope": round((1.0 + group.yoy) / (1.0 + benchmark) - 1.0, 4),
+                    "market_yoy": round(group.yoy, 4),
+                    "benchmark_yoy": round(benchmark, 4),
+                    "benchmark_trades": len(others),
+                    "keyword_set_version": KEYWORD_SET_VERSION,
                     "granularity": GEO_GRANULARITY,
-                    "measure": "search_volume_yoy",
-                    "keyword": keyword,
-                    "last_12m": last_12m,
-                    "prior_12m": prior_12m,
-                    "series": [{"period": period, "value": value} for period, value in recent],
+                    "last_12m": group.last_12m,
+                    "prior_12m": group.prior_12m,
+                    "series": [
+                        {"period": period, "value": value}
+                        for period, value in zip(group.periods, group.totals, strict=True)
+                    ],
                 },
                 cost_cents=Decimal("0"),
             )

@@ -16,15 +16,28 @@
       <div class="dv-field">
         <label for="service">Service</label>
         <input id="service" name="service" type="text" value="{{ service }}"
-               placeholder="e.g. Plumbing" autocomplete="off" required>
+               placeholder="e.g. Plumbing" autocomplete="off" list="services" required>
+        <datalist id="services">
+          {% for s in supported.services %}<option value="{{ s.display_name }}"></option>{% endfor %}
+        </datalist>
       </div>
       <div class="dv-field">
         <label for="location">Location</label>
         <input id="location" name="location" type="text" value="{{ location }}"
-               placeholder="e.g. Brisbane, QLD" autocomplete="off" required>
+               placeholder="e.g. Brisbane, QLD" autocomplete="off" list="locations" required>
+        <datalist id="locations">
+          {% for l in supported.locations %}<option value="{{ l.display_name }}"></option>{% endfor %}
+        </datalist>
       </div>
       <button class="btn btn-primary" type="submit">Research this market</button>
     </form>
+
+    <p class="dv-note">
+      Available now:
+      {% for s in supported.services %}{{ s.display_name|lower }}{{ ", " if not loop.last }}{% endfor %},
+      in
+      {% for l in supported.locations %}{{ l.display_name.split(",")[0] }}{{ ", " if not loop.last }}{% endfor %}.
+    </p>
 
     {% if error %}
       <div class="dv-alert" role="alert">

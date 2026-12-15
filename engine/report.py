@@ -21,6 +21,7 @@ def _signal_block(n: Normalised) -> dict[str, Any]:
         "headline": n.headline,
         "inputs": n.inputs,
         "notes": n.notes,
+        "detail": n.detail,
     }
 
 
@@ -36,6 +37,8 @@ def build(
     sample_expires_at: str | None,
     sources: list[dict[str, Any]],
     data_age_hours: float,
+    searches: list[dict[str, Any]] | None = None,
+    budget: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     aggregates = next((p for p in density_payloads if p.get("kind") == "aggregates"), {})
     sample = next((p for p in density_payloads if p.get("kind") == "sample"), None)
@@ -62,6 +65,9 @@ def build(
         },
         "signals": [_signal_block(n) for n in normalised],
         "trend": trend,
+        # Shown for context, never scored (04 §9).
+        "searches": searches or [],
+        "budget": budget,
         "businesses": {
             # 05 §6.1 rule 2: `sample` legitimately disappears after its TTL while
             # `aggregates` remain. Clients must render this state normally.

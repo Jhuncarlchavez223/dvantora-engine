@@ -24,7 +24,8 @@ class Settings(BaseSettings):
     # 07-data-sources.md §8
     run_budget_cents: int = 75
 
-    # "fixture" uses local fixtures; "hybrid" mixes verified live collectors with fixtures.
+    # "live" uses only real sources and reports the rest as not measured yet.
+    # "fixture" is local example data and "hybrid" mixes the two; both are for development.
     collector_mode: str = "fixture"
 
     # ADR-0004. Only "template" exists.
@@ -43,7 +44,7 @@ class Settings(BaseSettings):
 
     # 04-signals-and-scoring.md v1.0 starting priors; recalibrate after ~30 real runs.
     weights_version: str = "1.0"
-    method_version: str = "1.2"
+    method_version: str = "1.3"
     min_coverage_to_score: float = 0.5
 
     dev_account_email: str = "founder@dvantora.local"

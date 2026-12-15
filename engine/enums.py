@@ -101,3 +101,6 @@ SIGNAL_STAGES: dict[SignalKey, RunStage] = {
 }
 
 ALL_STAGES: list[RunStage] = list(RunStage)
+
+# Why a signal is absent when no live source exists for it yet.
+NOT_CONNECTED = "not_connected"

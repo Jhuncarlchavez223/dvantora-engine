@@ -2,7 +2,7 @@
 
 **Status:** APPROVED (v1.0 starting priors) — 2026-08-27
 **Prerequisite reading:** `00-overview.md`, `02-data-model.md`, `07-data-sources.md`
-**Implements:** `weights_version = "1.0"`, `method_version = "1.2"` (1.1 added the live Advertising input in §4.3; 1.2 added the live Trends input in §4.6; weights and thresholds unchanged)
+**Implements:** `weights_version = "1.0"`, `method_version = "1.3"` (1.1 added the live Advertising input in §4.3; 1.2 added a live Trends input, replaced in 1.3 before any use beyond testing; 1.3 measures Demand on a group of searches in §4.1 and Trends against other trades in §4.6, and moves the price basket to v2 in §4.5; weights, thresholds and gates unchanged)
 
 This document defines how evidence becomes a number. It is the product.
 
@@ -89,6 +89,21 @@ changes the business far more than 10,000 to 10,900. Floor 100 (below this a mar
 is not addressable), ceiling 50,000 (a metro-scale trade term).
 
 Confidence 0.90 — the best-measured signal.
+
+#### Live input — a group of ten searches (method 1.3, 2026-12-15)
+
+One word such as "plumber" misses most of the ways people look for a tradesperson.
+Live Demand is the monthly average, over the latest 12 months, of **ten searches per
+trade**, listed and versioned (`k1`) in `engine/collectors/google_ads_taxonomy.py`.
+
+1. Every trade has exactly ten, so a longer list never raises a score.
+2. They are searches made to **hire** someone. Product and do-it-yourself searches are
+   left out ("drain cleaning", "fence painting"): their clicks are cheap and their ad
+   space is full, which is the pattern of shopping, not hiring.
+3. Google reports identical figures for phrases it treats as one search. Two phrases
+   whose 24 months match exactly are **counted once**.
+4. A search without a full 24 months is left out, never filled in.
+5. Counts are shown to two significant figures, because Google's are no finer.
 
 ### 4.2 Competition — monotonic, higher = easier to enter
 
@@ -202,16 +217,16 @@ so one outlier CPC cannot saturate the signal.
 ceiling than the other five and must be described in reports as an estimate derived
 from bidding behaviour and published pricing — never as a measured figure.
 
-#### Reference basket — v1 (approved 2026-09-23)
+#### Reference basket — v2 (2026-12-15; v1 approved 2026-09-23)
 
 The live source is Google Ads Keyword Planner historical metrics
 (`engine/collectors/google_ads_value.py`). `cpc` and `cpc_basket_median` are both
 Google's 12-month **average cost per click**, in the market's own location.
 
-**Basket v1** — 12 local, hands-on trades bought by the same kind of customer,
+**Basket** — 12 local, hands-on trades bought by the same kind of customer,
 spanning low- to high-value jobs:
 
-> electrician · plumber · carpenter · painter · roofer · landscaper ·
+> electrician · plumber · carpenter · house painter · roofer · landscaper ·
 > house cleaning · pest control · locksmith · air conditioning repair ·
 > concreter · tiler
 
@@ -225,10 +240,10 @@ spanning low- to high-value jobs:
 4. At least **8** basket trades must return a price above zero; otherwise the
    signal is **unavailable** rather than a thin estimate.
 5. Every evidence row stores `basket_version`, each basket trade's price, and the
-   number priced. Changing the basket means a new version (`v2`), so old reports
-   always show which basket produced them.
+   number priced. Changing the basket means a new version, so old reports always
+   show which basket produced them.
 
-**First live observation — Plumbing, Brisbane (2026-09-23).** Plumber CPC
+**First live observation — Plumbing, Brisbane (2026-09-23, basket v1).** Plumber CPC
 $52.48 AUD against a basket median of $13.63 (11 of 11 priced; median trade:
 concreter), a ratio of 3.85×. That is the highest price in the basket and scores
 **100** after clamping — the raw formula gives about 118. The signal is working
@@ -236,9 +251,8 @@ as designed, but a score pinned at the ceiling cannot separate "expensive" from
 "extremely expensive". Record this for the §8 recalibration review; the curve is
 **not** changed here.
 
-**Candidate for v2:** "painter" returned only $2.11, likely because the single
-word also matches art-related searches. A more specific keyword such as
-"house painter" would be cleaner. It barely moved the v1 median.
+**v2 change:** "painter" returned only $2.11, because the single word also matches
+art-related searches. v2 uses "house painter" instead.
 
 ### 4.6 Trends — linear on slope, granularity-penalised
 
@@ -263,23 +277,30 @@ market, confidence is reduced and the fact is recorded:
 Base confidence 0.70. A trend drawn from national data and labelled as the city would
 breach evidence-first, so `notes` always states the geography used.
 
-**Live input — Google Ads monthly search counts (method 1.2, approved 2026-09-22).**
-The collector requests 26 months of Keyword Planner monthly search counts for the
-service keyword in the market's city (one request, ending last complete month) and
-keeps the newest 24 months Google returns. Then:
+#### Live input — change against other trades in the same city (method 1.3, 2026-12-15)
+
+Method 1.2 scored a trade's own year-on-year change. Checking all 50 supported markets
+showed why that is wrong: Google's counts were **down for 48 of 50**, usually by 10-30%.
+A fall that large and that widespread is about Google, not about any one market, and it
+would have marked almost every market as declining and capped it at Watch (G4).
 
 ```
-yoy_slope = (searches, latest 12 months ÷ searches, prior 12 months) − 1
+relative_change = (1 + this trade's change) / (1 + median change of the other trades) − 1
 ```
 
-Whole years are compared, so seasonal swings cancel. The existing curve, bands and
-granularity table apply unchanged. Because Google rounds monthly counts into buckets,
-base confidence for this input is **0.60** (fixture input keeps 0.70), and `notes`
-says the figure is a year-on-year change in rounded Google search counts.
+- Both changes compare the newest 12 months with the 12 before, on the §4.1 searches.
+- The comparison is with the other supported trades **in the same city**. At least 5 must
+  have enough volume, otherwise the signal is unavailable (`trend_benchmark_too_small`).
+- The existing curve applies to `relative_change`.
+- Band: `growing` above **+0.10**, `declining` below **−0.10**. The wider band is
+  deliberate: both sides are rounded counts, and small gaps are noise.
+- Confidence **0.50**: a relative measure of rounded counts.
+- The report always shows both real changes, so a shared fall is never hidden.
+- Unavailable, never guessed, when a year has under 1,200 searches
+  (`trend_volume_too_low`) or the history is short (`trend_history_too_short`).
 
-The signal is reported unavailable, never guessed, when fewer than 24 months come
-back (`trend_history_too_short`) or either year has under 1,200 searches, about 100 a
-month (`trend_volume_too_low`).
+This says whether a trade is doing better or worse **than its neighbours**. It cannot say
+whether local demand as a whole is shrinking.
 
 ---
 
@@ -356,3 +377,36 @@ After ~30 real market runs:
    fires on most runs is doing the thresholds' job and belongs in the curve instead.
 4. Re-derive, bump `weights_version` to `1.1`, leave existing reports stamped `1.0`.
    Do not re-score historical runs silently.
+
+### 8.1 First 50 live markets (2026-12-15, method 1.3)
+
+Ten trades in five cities, four of six signals measured. Scores ran from 36 to 87, with
+44 Watch, 6 Pass and no Pursue.
+
+- **Pursue is unreachable today.** With Competition and Business density missing, overall
+  confidence is 0.425, so G2 caps every market at Watch. This is correct, not a fault.
+- **Customer value is pinned at 100 in 11 of 50 markets.** It cannot separate "expensive"
+  from "very expensive" there. Candidate for recalibration.
+- **Single prices can be odd.** "locksmith" cost about $8 a click in Perth and $28-76 in
+  the other cities. One search sets this signal; pricing the whole group would be steadier.
+- **Search volume alone can mislead.** Carpentry in Sydney has about 8,200 searches a
+  month, yet Google forecasts only about $490 of ad spend on them.
+
+No weight, threshold or curve was changed on the strength of this.
+
+---
+
+## 9. Context that is shown but never scored
+
+**Ad budget estimate.** For $1,000, $2,500 and $5,000 over 30 days, the report shows a
+range of clicks on the §4.1 searches between two estimates:
+
+1. the budget divided by the average price advertisers have paid, weighted by searches;
+2. Google's own forecast for the same searches at **exact match**.
+
+Broad or phrase matching is not used: for Brisbane plumbing it forecast $8 clicks on
+searches that cost about $67, by including loosely related ones. Where Google forecasts
+too few searches to spend the budget, the report says so. It never predicts enquiries,
+customers or revenue, because there is no evidence for them.
+
+The estimate cannot change a score, and failing to get one never fails a run.

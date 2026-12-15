@@ -1,96 +1,86 @@
 # dvantora-engine
 
-Research engine for Dvantora. The specification in [`docs/`](docs/) is
-authoritative — code follows the docs.
+Research engine and app for Dvantora. The specification in [`docs/`](docs/) is
+authoritative: code follows the docs.
 
-## Status: walking skeleton
+## Status
 
-One market goes from typed text to a stored, scored, explained report using
-**local fixture data only**. Deliberately absent, pending approval:
+You choose a trade and a city, and Dvantora produces a scored, explained report from
+**live Google Ads data**. It covers 10 trades in 5 Australian cities (50 markets).
 
-| Not implemented | Gated by |
+| Signal | Source today |
 |---|---|
-| Real data collectors | `07-data-sources.md` §12 verification |
-| LLM analysis | ADR-0004 — only the `template` provider exists |
-| Supabase (Postgres + Auth) | ADR-0002 — local Postgres for now; auth is a dev stub |
-| Railway deployment | ADR-0003 |
-| n8n | ADR-0006 — optional by design, absent by default |
-| `app/` product UI | Decision 4 in `01-architecture.md` is still open |
+| Demand, Customer value, Advertising activity, Trends | Google Ads API, live |
+| Competition, Business density | None yet. Reported as "not measured yet" and left out of the score |
 
-The engine makes **no outbound network calls of any kind**.
+Reports also show an ad budget estimate, which never affects the score (`04` §9).
 
-## Run it locally
+Not built yet: real logins (ADR-0002), hosting (ADR-0003) and AI-written analysis
+(ADR-0004). The app runs on one computer, for one person. `engine/api/deps.py` refuses
+to run anywhere else.
 
-```bash
-docker compose up -d postgres
-cp .env.example .env
+## Start it
 
-pip install -e ".[dev]"
-psql "$DVANTORA_DATABASE_URL" -f db/migrations/0001_initial.sql
-psql "$DVANTORA_DATABASE_URL" -f db/seed.sql
+Right-click `start-dvantora.ps1` and choose **Run with PowerShell**, then open
+<http://localhost:8000/app>. It starts Docker, the database, the worker and the app.
 
-uvicorn engine.api.main:app --reload      # API   — terminal 1
-python -m engine.pipeline.worker          # worker — terminal 2
+First time only:
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+Copy-Item .env.example .env
 ```
 
-```bash
-curl -X POST localhost:8000/api/v1/runs \
-  -H 'content-type: application/json' \
-  -d '{"service":"Plumbing","location":"Brisbane, QLD"}'
-# -> 202 {"run_id": "...", "status": "queued", ...}
+Then fill in the `GOOGLE_ADS_` settings in `.env`. Never commit that file.
 
-curl localhost:8000/api/v1/runs/$RUN_ID          # poll until terminal
-curl localhost:8000/api/v1/runs/$RUN_ID/report   # the report
+## Refresh every market
+
+```powershell
+.\.venv\Scripts\python.exe -m engine.tools.research_all --run --refresh
 ```
+
+This takes about six minutes and makes about 300 Google Ads requests, out of 15,000
+allowed a day. Leave out `--refresh` to research only markets without a recent report.
 
 ## Checks
 
-```bash
-pytest        # 24 tests
-ruff check .  # lint
-mypy engine   # types
+```powershell
+.\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m ruff check .
+.\.venv\Scripts\python.exe -m mypy engine
 ```
+
+Tests use their own database, `dvantora_test`, and never call Google.
+
+## Where the data comes from
+
+`DVANTORA_COLLECTOR_MODE` in `.env`:
+
+| Mode | Meaning |
+|---|---|
+| `live` | Real sources only. Use this for anything a person will read |
+| `hybrid` | Live where possible, labelled example data elsewhere. Development only |
+| `fixture` | Local example data only. Used by the tests |
 
 ## Layout
 
 ```
-db/migrations/   Hand-written forward-only SQL (02 §7)
-db/seed.sql      Service and location taxonomy
-engine/api/      FastAPI — implements 05-api-contract.md
-engine/markets/  Canonical market resolution (00 §2, 02 §3.5)
-engine/pipeline/ Postgres-backed queue, stage machine, run executor
-engine/collectors/  Collector interface + fixture collector
-engine/signals/  Normalisation and deterministic scoring (no model calls)
-engine/ai/       Provider abstraction (ADR-0004) + template provider
-tests/
+db/migrations/      Hand-written forward-only SQL (02 §7)
+db/seed.sql         The services and places Dvantora knows about
+engine/api/         JSON API (05)
+engine/app/         The web app (08)
+engine/collectors/  One module per data source. Searches: google_ads_taxonomy.py
+engine/markets/     Turns typed text into one exact market, or asks (02 §3.5)
+engine/pipeline/    Queue, worker and run stages
+engine/signals/     Scoring. Fixed rules, no AI (04)
+engine/ai/          Report writing (06). Only the rule-based writer exists
+engine/tools/       Maintenance commands
 ```
 
 ## Three things worth knowing before changing anything
 
-1. **The queue is Postgres.** `SELECT … FOR UPDATE SKIP LOCKED` in
-   `engine/pipeline/queue.py`. There is no broker and none is needed.
-2. **Scoring never calls a model.** Collection → normalisation → weighting →
-   verdict is deterministic and unit-tested. The model only writes prose, and
-   today no model is called at all.
-3. **A failed collector must never fail a run.** It writes an `absent` evidence
-   row; the run lands in `partial` and the report names the gap. Tests enforce
-   this — see `tests/test_run_end_to_end.py`.
-
-## Fixture data
-
-Everything under `engine/collectors/fixtures/` is fictional data written for
-development. It is not vendor output and not a real market measurement. Reports
-generated from it say so in `analysis.caveats`.
-
-## Provisional values
-
-Scoring weights and normalisation curves carry `weights_version` /
-`method_version` of `0.0-provisional`. They exist to prove the wiring.
-`04-signals-and-scoring.md` supersedes them and has not been written.
-
-## Notes
-
-- Target runtime is Python 3.12 (`01-architecture.md` §4); the package accepts
-  3.11+ and the suite was verified on 3.11.
-- `engine/api/deps.py` resolves a fixed local account and refuses to run outside
-  `DVANTORA_ENV=local`. It is not authentication.
+1. **Bump `method_version` when a score would change.** Reports keep the version that
+   produced them, and only matching versions are compared or reused.
+2. **Scoring never calls a model.** It is deterministic and tested.
+3. **A failed source must never fail a run.** The report names the gap instead.

@@ -24,18 +24,22 @@ from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
 from engine.api.deps import current_account
+from engine.api.routes.meta import supported_markets
+from engine.api.routes.runs import compare_markets as api_compare_markets
 from engine.api.routes.runs import get_report as api_get_report
 from engine.api.routes.runs import get_run as api_get_run
 from engine.api.routes.runs import list_runs as api_list_runs
 from engine.db import connection
 from engine.errors import ApiError
 from engine.pipeline.start import start_run
+from engine.signals.normalise import about
 
 # Folder holding templates/ and static/, resolved relative to this file so it
 # works no matter which directory the server is started from.
 APP_DIR = Path(__file__).resolve().parent
 
 templates = Jinja2Templates(directory=APP_DIR / "templates")
+templates.env.filters["about"] = about
 
 router = APIRouter()
 
@@ -105,9 +109,15 @@ def _render_home(
             "location": location,
             "error": error,
             "candidates": candidates or [],
+            "supported": supported_markets(),
         },
         status_code=status_code,
     )
+
+
+@router.get("/", include_in_schema=False)
+def root() -> Response:
+    return RedirectResponse("/app")
 
 
 @router.get("/app", response_class=HTMLResponse)
@@ -200,6 +210,35 @@ DATA_MODE_LABELS: dict[str, str] = {
 }
 
 
+CHART_WIDTH, CHART_HEIGHT = 640, 150
+
+
+def _trend_chart(report: dict[str, Any]) -> dict[str, Any] | None:
+    """Line chart coordinates for the monthly searches stored in the report."""
+    trend = report.get("trend") or {}
+    series = trend.get("series") or []
+    by_signal = {s["signal"]: s for s in report.get("signals", [])}
+    # Only live search counts have a real unit to put on the axis.
+    if len(series) < 2 or "market_yoy" not in by_signal.get("trends", {}).get("inputs", {}):
+        return None
+    top = max(point["value"] for point in series)
+    if top <= 0:
+        return None
+    step = CHART_WIDTH / (len(series) - 1)
+    points = [
+        f"{i * step:.1f},{CHART_HEIGHT - point['value'] / top * (CHART_HEIGHT - 10):.1f}"
+        for i, point in enumerate(series)
+    ]
+    return {
+        "width": CHART_WIDTH,
+        "height": CHART_HEIGHT,
+        "points": " ".join(points),
+        "top": top,
+        "first": series[0]["period"],
+        "last": series[-1]["period"],
+    }
+
+
 def _report_view(report: dict[str, Any]) -> dict[str, Any]:
     """Add human-readable labels to a stored report. Presentation only."""
     vendors_by_signal: dict[str, list[str]] = {}
@@ -230,6 +269,7 @@ def _report_view(report: dict[str, Any]) -> dict[str, Any]:
         "signals": signals,
         "data_mode": data_mode,
         "available_count": sum(1 for s in signals if s["score"] is not None),
+        "chart": _trend_chart(report),
         "density_source_labels": [VENDOR_LABELS.get(v, v) for v in density_vendors],
         "verdict_label": VERDICT_LABELS.get(report["score"]["verdict"], report["score"]["verdict"]),
     }
@@ -260,6 +300,38 @@ def report_page(request: Request, run_id: str) -> Response:
 def _render_error(request: Request, message: str, status_code: int) -> Response:
     return templates.TemplateResponse(
         request, "error.html", {"message": message}, status_code=status_code
+    )
+
+
+@router.get("/app/compare", response_class=HTMLResponse)
+def compare_page(request: Request, service: str = "", location: str = "") -> Response:
+    """Live reports side by side, best score first."""
+    result = api_compare_markets(service=service or None, location=location or None)
+    rows = []
+    for item in result["items"]:
+        signals = item["signals"]
+        demand = signals.get("demand", {}).get("inputs", {})
+        value = signals.get("customer_value", {}).get("inputs", {})
+        trend = signals.get("trends", {}).get("inputs", {})
+        rows.append(
+            {
+                **item,
+                "verdict_label": VERDICT_LABELS.get(item["verdict"], item["verdict"]),
+                "monthly_searches": demand.get("monthly_searches"),
+                "cpc": value.get("cpc"),
+                "relative_trend": trend.get("yoy_slope"),
+                "measured": sum(1 for s in signals.values() if s["score"] is not None),
+            }
+        )
+    return templates.TemplateResponse(
+        request,
+        "compare.html",
+        {
+            "rows": rows,
+            "service": service,
+            "location": location,
+            "supported": supported_markets(),
+        },
     )
 
 

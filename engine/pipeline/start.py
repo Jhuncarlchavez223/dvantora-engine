@@ -36,11 +36,13 @@ class StartedRun:
 
 
 def _quota_used(conn: Conn, account_id: str) -> int:
+    """Runs the account asked for this month. System runs don't use up the quota."""
     return int(
         require(
             conn.execute(
                 "SELECT count(*) AS c FROM research_runs "
-                "WHERE requested_by=%s AND requested_at >= date_trunc('month', now())",
+                "WHERE requested_by=%s AND trigger IN ('user','forced_refresh') "
+                "AND requested_at >= date_trunc('month', now())",
                 (account_id,),
             ).fetchone()
         )["c"]

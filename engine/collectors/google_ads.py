@@ -1,13 +1,41 @@
-"""Google Ads keyword-planning collector helpers."""
+"""Google Ads keyword-planning requests. Read-only: nothing here creates a campaign."""
 
 from __future__ import annotations
 
+import random
+import threading
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import date
 from typing import Any
 
+import grpc
 from google.ads.googleads.client import GoogleAdsClient
+from google.ads.googleads.errors import GoogleAdsException
 
 from engine.config import settings
+
+# Google allows one keyword-planning request per second per account.
+MIN_INTERVAL_SECONDS = 1.1
+MAX_ATTEMPTS = 4
+RETRYABLE = {
+    grpc.StatusCode.RESOURCE_EXHAUSTED,
+    grpc.StatusCode.UNAVAILABLE,
+    grpc.StatusCode.DEADLINE_EXCEEDED,
+    grpc.StatusCode.INTERNAL,
+}
+# Demand and Trends need the same response, so keep it briefly.
+SERIES_CACHE_SECONDS = 600
+
+MONTHS = (
+    "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
+    "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
+)
+
+_lock = threading.Lock()
+_last_call = 0.0
+_series_cache: dict[tuple[Any, ...], tuple[float, dict[str, dict[str, int]]]] = {}
 
 
 @dataclass(frozen=True)
@@ -18,6 +46,12 @@ class KeywordMetrics:
     average_cpc: float
     low_top_of_page_bid: float
     high_top_of_page_bid: float
+
+
+@dataclass(frozen=True)
+class ClicksForecast:
+    clicks: float
+    cost: float  # AUD
 
 
 def _optional_int(message: Any, field: str) -> int | None:
@@ -45,60 +79,29 @@ def _client() -> GoogleAdsClient:
     )
 
 
-def fetch_keyword_metrics(
-    keyword: str,
-    geo_target_id: str,
-    language_id: str = "1000",
-) -> KeywordMetrics:
-    # Request historical Keyword Planner metrics from the live Google Ads account.
-    client = _client()
+def _call(method: Callable[..., Any], request: Any) -> Any:
+    """Send one request, keeping to Google's pace and retrying temporary failures."""
+    global _last_call
+    attempt = 1
+    while True:
+        with _lock:
+            wait = _last_call + MIN_INTERVAL_SECONDS - time.monotonic()
+            if wait > 0:
+                time.sleep(wait)
+            _last_call = time.monotonic()
+        try:
+            return method(request=request)
+        except GoogleAdsException as exc:
+            if attempt >= MAX_ATTEMPTS or exc.error.code() not in RETRYABLE:
+                raise
+        time.sleep(2**attempt + random.random())
+        attempt += 1
+
+
+def _historical_request(
+    client: GoogleAdsClient, keywords: list[str], geo_target_id: str, language_id: str
+) -> Any:
     google_ads_service = client.get_service("GoogleAdsService")
-    keyword_service = client.get_service("KeywordPlanIdeaService")
-
-    request = client.get_type("GenerateKeywordHistoricalMetricsRequest")
-    request.customer_id = settings.google_ads_customer_id
-    request.keywords.append(keyword)
-    request.geo_target_constants.append(
-        google_ads_service.geo_target_constant_path(geo_target_id)
-    )
-    request.language = google_ads_service.language_constant_path(language_id)
-    request.keyword_plan_network = client.enums.KeywordPlanNetworkEnum.GOOGLE_SEARCH
-    request.historical_metrics_options.include_average_cpc = True
-
-    response = keyword_service.generate_keyword_historical_metrics(request=request)
-
-    if not response.results:
-        raise ValueError(f"No Google Ads historical metrics returned for {keyword!r}")
-
-    result = response.results[0]
-    metrics = result.keyword_metrics
-
-    return KeywordMetrics(
-        keyword=result.text,
-        avg_monthly_searches=int(metrics.avg_monthly_searches),
-        competition_index=_optional_int(metrics, "competition_index"),
-        average_cpc=float(metrics.average_cpc_micros) / 1_000_000,
-        low_top_of_page_bid=float(metrics.low_top_of_page_bid_micros) / 1_000_000,
-        high_top_of_page_bid=float(metrics.high_top_of_page_bid_micros) / 1_000_000,
-    )
-
-
-def fetch_keywords_metrics(
-    keywords: list[str],
-    geo_target_id: str,
-    language_id: str = "1000",
-) -> list[KeywordMetrics]:
-    """Historical metrics for several keywords in ONE Google Ads request.
-
-    Used by the Customer Value collector to price a trade and its comparison
-    basket together. Keywords Google returns no data for are simply absent from
-    the result; callers decide what that means. Kept separate from
-    fetch_keyword_metrics so the verified live Demand path is unchanged.
-    """
-    client = _client()
-    google_ads_service = client.get_service("GoogleAdsService")
-    keyword_service = client.get_service("KeywordPlanIdeaService")
-
     request = client.get_type("GenerateKeywordHistoricalMetricsRequest")
     request.customer_id = settings.google_ads_customer_id
     request.keywords.extend(keywords)
@@ -107,9 +110,24 @@ def fetch_keywords_metrics(
     )
     request.language = google_ads_service.language_constant_path(language_id)
     request.keyword_plan_network = client.enums.KeywordPlanNetworkEnum.GOOGLE_SEARCH
-    request.historical_metrics_options.include_average_cpc = True
+    return request
 
-    response = keyword_service.generate_keyword_historical_metrics(request=request)
+
+def fetch_keywords_metrics(
+    keywords: list[str],
+    geo_target_id: str,
+    language_id: str = "1000",
+) -> list[KeywordMetrics]:
+    """Latest 12-month metrics for several keywords in ONE Google Ads request.
+
+    Keywords Google returns no data for are simply absent from the result; callers
+    decide what that means.
+    """
+    client = _client()
+    request = _historical_request(client, keywords, geo_target_id, language_id)
+    request.historical_metrics_options.include_average_cpc = True
+    service = client.get_service("KeywordPlanIdeaService")
+    response = _call(service.generate_keyword_historical_metrics, request)
 
     results: list[KeywordMetrics] = []
     for result in response.results:
@@ -127,52 +145,102 @@ def fetch_keywords_metrics(
     return results
 
 
-def fetch_monthly_searches(
+def fetch_keyword_metrics(
     keyword: str,
+    geo_target_id: str,
+    language_id: str = "1000",
+) -> KeywordMetrics:
+    results = fetch_keywords_metrics([keyword], geo_target_id, language_id)
+    if not results:
+        raise ValueError(f"No Google Ads historical metrics returned for {keyword!r}")
+    return results[0]
+
+
+def fetch_monthly_series(
+    keywords: list[str],
     geo_target_id: str,
     start: tuple[int, int],
     end: tuple[int, int],
     language_id: str = "1000",
-) -> list[tuple[str, int]]:
-    """Monthly search counts for one keyword over a (year, month) range, ONE request.
+) -> dict[str, dict[str, int]]:
+    """{search: {"YYYY-MM": count}} for a (year, month) range, in ONE request.
 
-    Returns [("YYYY-MM", searches), ...] oldest first. Months Google returns no
-    figure for are left out; callers decide what a short history means. Google
-    rounds these counts into buckets, so they are indicative, not exact. Kept
-    separate from fetch_keyword_metrics so the verified live Demand path is unchanged.
+    Searches and months Google returns nothing for are left out; callers decide what a
+    short history means. Google rounds these counts, so they are indicative, not exact.
+    """
+    key = (tuple(keywords), geo_target_id, start, end, language_id)
+    cached = _series_cache.get(key)
+    if cached and time.monotonic() - cached[0] < SERIES_CACHE_SECONDS:
+        return cached[1]
+
+    client = _client()
+    month_enum = client.enums.MonthOfYearEnum
+    request = _historical_request(client, keywords, geo_target_id, language_id)
+    date_range = request.historical_metrics_options.year_month_range
+    date_range.start.year = start[0]
+    date_range.start.month = getattr(month_enum, MONTHS[start[1] - 1])
+    date_range.end.year = end[0]
+    date_range.end.month = getattr(month_enum, MONTHS[end[1] - 1])
+
+    service = client.get_service("KeywordPlanIdeaService")
+    response = _call(service.generate_keyword_historical_metrics, request)
+
+    series: dict[str, dict[str, int]] = {}
+    for result in response.results:
+        months: dict[str, int] = {}
+        for point in result.keyword_metrics.monthly_search_volumes:
+            name = getattr(point.month, "name", str(point.month))
+            if name not in MONTHS:
+                continue  # UNSPECIFIED / UNKNOWN month: skip, never guess
+            period = f"{int(point.year):04d}-{MONTHS.index(name) + 1:02d}"
+            months[period] = int(point.monthly_searches)
+        series[result.text.strip().lower()] = months
+
+    _series_cache[key] = (time.monotonic(), series)
+    return series
+
+
+def fetch_clicks_forecast(
+    keywords: list[str],
+    geo_target_id: str,
+    daily_budget: float,
+    start: date,
+    end: date,
+    language_id: str = "1000",
+) -> ClicksForecast | None:
+    """Google's forecast of clicks and cost in AUD, or None if it gives none.
+
+    Exact match on purpose: broader matching fills the forecast with cheap, loosely
+    related clicks.
     """
     client = _client()
     google_ads_service = client.get_service("GoogleAdsService")
-    keyword_service = client.get_service("KeywordPlanIdeaService")
-    month_enum = client.enums.MonthOfYearEnum
 
-    request = client.get_type("GenerateKeywordHistoricalMetricsRequest")
+    request = client.get_type("GenerateKeywordForecastMetricsRequest")
     request.customer_id = settings.google_ads_customer_id
-    request.keywords.append(keyword)
-    request.geo_target_constants.append(
+    request.currency_code = "AUD"
+    request.forecast_period.start_date = start.isoformat()
+    request.forecast_period.end_date = end.isoformat()
+    campaign = request.campaign
+    campaign.language_constants.append(google_ads_service.language_constant_path(language_id))
+    campaign.geo_target_constants.append(
         google_ads_service.geo_target_constant_path(geo_target_id)
     )
-    request.language = google_ads_service.language_constant_path(language_id)
-    request.keyword_plan_network = client.enums.KeywordPlanNetworkEnum.GOOGLE_SEARCH
-    names = [
-        "JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE",
-        "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER",
-    ]
-    date_range = request.historical_metrics_options.year_month_range
-    date_range.start.year = start[0]
-    date_range.start.month = getattr(month_enum, names[start[1] - 1])
-    date_range.end.year = end[0]
-    date_range.end.month = getattr(month_enum, names[end[1] - 1])
+    # Micros must be a whole number of cents.
+    campaign.bidding_strategy.maximize_clicks_bidding_strategy.daily_target_spend_micros = (
+        round(daily_budget * 100) * 10_000
+    )
+    ad_group = client.get_type("ForecastAdGroup")
+    for keyword in keywords:
+        info = client.get_type("KeywordInfo")
+        info.text = keyword
+        info.match_type = client.enums.KeywordMatchTypeEnum.EXACT
+        ad_group.keywords.append(info)
+    campaign.ad_groups.append(ad_group)
 
-    response = keyword_service.generate_keyword_historical_metrics(request=request)
-    if not response.results:
-        return []
-
-    series: list[tuple[str, int]] = []
-    for point in response.results[0].keyword_metrics.monthly_search_volumes:
-        name = getattr(point.month, "name", str(point.month))
-        if name not in names:
-            continue  # UNSPECIFIED / UNKNOWN month: skip, never guess
-        period = f"{int(point.year):04d}-{names.index(name) + 1:02d}"
-        series.append((period, int(point.monthly_searches)))
-    return sorted(series)
+    service = client.get_service("KeywordPlanIdeaService")
+    response = _call(service.generate_keyword_forecast_metrics, request)
+    metrics = response.campaign_forecast_metrics
+    if not metrics.clicks or not metrics.cost_micros:
+        return None
+    return ClicksForecast(clicks=float(metrics.clicks), cost=metrics.cost_micros / 1_000_000)

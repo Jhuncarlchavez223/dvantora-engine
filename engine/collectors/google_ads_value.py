@@ -17,18 +17,22 @@ from decimal import Decimal
 
 from engine.collectors.base import Collector, CollectorResult, MarketRef
 from engine.collectors.google_ads import fetch_keywords_metrics
-from engine.collectors.google_ads_demand import GEO_TARGETS, SERVICE_KEYWORDS
+from engine.collectors.google_ads_taxonomy import (
+    GEO_TARGETS,
+    SEARCH_GROUPS,
+    SERVICE_KEYWORDS,
+)
 from engine.enums import EvidenceStatus, SignalKey
 
-# Comparison basket, version 1 (approved 2026-09-23). Changing this list changes
-# every Customer Value score, so bump BASKET_VERSION whenever it changes; the
-# version is stored with each piece of evidence.
-BASKET_VERSION = "v1"
+# Comparison basket. Changing this list changes every Customer Value score, so bump
+# BASKET_VERSION whenever it changes; the version is stored with each piece of
+# evidence. v2 (2026-12-15) uses "house painter": plain "painter" also matches art.
+BASKET_VERSION = "v2"
 CPC_BASKET: tuple[str, ...] = (
     "electrician",
     "plumber",
     "carpenter",
-    "painter",
+    "house painter",
     "roofer",
     "landscaper",
     "house cleaning",
@@ -83,7 +87,10 @@ class GoogleAdsCustomerValueCollector(Collector):
         basket = [k for k in CPC_BASKET if k != keyword]
         request_hash = _hash(self.vendor, "value", BASKET_VERSION, keyword, geo_target_id)
 
-        metrics = fetch_keywords_metrics([keyword, *basket], geo_target_id)
+        # The trade's other searches are priced too, for the report only.
+        group = SEARCH_GROUPS[market.service_slug]
+        extra = [k for k in group if k != keyword and k not in basket]
+        metrics = fetch_keywords_metrics([keyword, *basket, *extra], geo_target_id)
         by_keyword = {m.keyword.strip().lower(): m for m in metrics}
 
         target = by_keyword.get(keyword)
@@ -121,6 +128,11 @@ class GoogleAdsCustomerValueCollector(Collector):
                     "keyword": keyword,
                     "basket_version": BASKET_VERSION,
                     "basket_size": len(priced),
+                    "search_prices": {
+                        k: round(by_keyword[k].average_cpc, 2)
+                        for k in group
+                        if k in by_keyword and by_keyword[k].average_cpc > 0
+                    },
                     "basket": [
                         {"keyword": k, "average_cpc": cpc} for k, cpc in priced.items()
                     ],

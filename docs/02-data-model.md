@@ -201,9 +201,9 @@ The asset. Append-only.
 | `id` | `uuid` PK | |
 | `run_id` | `uuid` FK NOT NULL | |
 | `market_id` | `uuid` FK NOT NULL | Denormalised so re-scoring can read across runs |
-| `signal` | `signal_key` NOT NULL | Which of the six this supports |
+| `signal` | `signal_key` NULL | Which of the six this supports. NULL for context that is shown but never scored, such as the ad budget estimate (`04` §9) |
 | `collector` | `text` NOT NULL | Module name |
-| `vendor` | `text` NOT NULL | `dataforseo`, `abs`, `tavily`, `fixture` |
+| `vendor` | `text` NOT NULL | `google_ads`, `fixture`, or `none` when a signal has no live source yet |
 | `endpoint` | `text` NOT NULL | Vendor endpoint |
 | `status` | `evidence_status` NOT NULL | `ok` / `absent` / `error` |
 | `payload` | `jsonb` NOT NULL | Normalised extract — **not** the raw HTTP body |

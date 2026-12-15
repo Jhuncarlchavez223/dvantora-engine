@@ -6,6 +6,7 @@ from engine.collectors.google_ads_advertising import GoogleAdsAdvertisingCollect
 from engine.collectors.google_ads_demand import GoogleAdsDemandCollector
 from engine.collectors.google_ads_trends import GoogleAdsTrendsCollector
 from engine.collectors.google_ads_value import GoogleAdsCustomerValueCollector
+from engine.collectors.not_connected import NotConnectedCollector
 from engine.config import settings
 from engine.enums import SignalKey
 
@@ -17,23 +18,28 @@ def build_collectors() -> list[Collector]:
     if settings.collector_mode == "fixture":
         return [FixtureCollector(signal) for signal in SignalKey]
 
-    if settings.collector_mode == "hybrid":
-        # Live where a verified collector exists; example data everywhere else.
+    if settings.collector_mode in ("live", "hybrid"):
         live: dict[SignalKey, Collector] = {
             SignalKey.DEMAND: GoogleAdsDemandCollector(),
             SignalKey.CUSTOMER_VALUE: GoogleAdsCustomerValueCollector(),
             SignalKey.ADVERTISING: GoogleAdsAdvertisingCollector(),
             SignalKey.TRENDS: GoogleAdsTrendsCollector(),
         }
+        # Signals with no live source: "live" reports them as not measured yet, and
+        # "hybrid" (development only) fills them with labelled example data.
+        if settings.collector_mode == "live":
+            return [live.get(signal) or NotConnectedCollector(signal) for signal in SignalKey]
         return [live.get(signal) or FixtureCollector(signal) for signal in SignalKey]
 
     raise ValueError(f"Unsupported collector mode: {settings.collector_mode}")
 
 
 def live_sources() -> dict[str, str]:
-    """Signals the current mode collects live, mapped to the vendor collecting them.
+    """Signals that must not come from example data, mapped to their current vendor.
 
-    Example in hybrid mode: {"demand": "google_ads"}. In fixture mode: {}.
+    Example in hybrid mode: {"demand": "google_ads"}. In fixture mode: {}. In live mode
+    a signal with no source yet maps to "none", so a run that filled it with example
+    data is never reused.
 
     The freshness check uses this so a recent run is only reused when it was built
     from the same live sources the engine would use now — never an example-data

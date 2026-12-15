@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+
+{% block title %}Compare markets · Dvantora{% endblock %}
+
+{% block content %}
+  <section class="dv-section dv-report dv-wide">
+    <p class="eyebrow">Compare markets</p>
+    <h1 class="dv-title">Where the opportunity looks strongest</h1>
+
+    <form class="dv-filters" method="get" action="/app/compare">
+      <label>Service
+        <select name="service">
+          <option value="">All services</option>
+          {% for s in supported.services %}
+            <option value="{{ s.slug }}"{% if s.slug == service %} selected{% endif %}>{{ s.display_name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Location
+        <select name="location">
+          <option value="">All locations</option>
+          {% for l in supported.locations %}
+            <option value="{{ l.slug }}"{% if l.slug == location %} selected{% endif %}>{{ l.display_name }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button class="btn btn-ghost" type="submit">Show</button>
+    </form>
+
+    {% if rows %}
+      <p class="dv-note">
+        Real data only, scored the same way. These scores use the signals Dvantora can measure
+        today, so competition from other businesses is not included yet. Search numbers are
+        rounded.
+      </p>
+      <div class="dv-scroll">
+        <table class="dv-table">
+          <thead>
+            <tr>
+              <th>Market</th><th>Score</th><th>Verdict</th><th>Searches a month</th>
+              <th>Cost per click</th><th>Trend against other trades</th><th>Signals</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for r in rows %}
+              <tr>
+                <td><a href="/app/runs/{{ r.run_id }}/report">{{ r.market.service.display_name }}, {{ r.market.location.display_name }}</a></td>
+                <td><strong>{{ "%.0f"|format(r.opportunity_score) }}</strong></td>
+                <td>{{ r.verdict_label }}</td>
+                <td>{{ r.monthly_searches|about if r.monthly_searches is not none else "—" }}</td>
+                <td>{{ "$%.0f"|format(r.cpc) if r.cpc else "—" }}</td>
+                <td>{{ "%+.0f%%"|format(r.relative_trend * 100) if r.relative_trend is not none else "—" }}</td>
+                <td>{{ r.measured }} of 6</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    {% else %}
+      <p class="lede">No live research to compare yet.</p>
+    {% endif %}
+
+    <p><a class="btn btn-primary" href="/app">Research a market</a></p>
+  </section>
+{% endblock %}

@@ -16,7 +16,7 @@ from decimal import Decimal
 
 from engine.collectors.base import Collector, CollectorResult, MarketRef
 from engine.collectors.google_ads import fetch_keyword_metrics
-from engine.collectors.google_ads_demand import GEO_TARGETS, SERVICE_KEYWORDS
+from engine.collectors.google_ads_taxonomy import GEO_TARGETS, SERVICE_KEYWORDS
 from engine.enums import EvidenceStatus, SignalKey
 
 ENDPOINT = "KeywordPlanIdeaService.GenerateKeywordHistoricalMetrics"

@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from engine.config import settings
-from engine.enums import SignalBand, SignalKey
+from engine.enums import NOT_CONNECTED, SignalBand, SignalKey
 
 # --- 04 §4.1 demand ---------------------------------------------------------
 DEMAND_FLOOR = 100.0
@@ -57,8 +57,10 @@ VALUE_CONFIDENCE_CAP = 0.45  # 07 §6.5 — structurally lower ceiling
 TREND_SLOPE_GAIN = 200.0
 TREND_GROWING_AT = 0.03
 TREND_CONFIDENCE = 0.70
-# Live Google Ads monthly counts are rounded into buckets (04 §4.6, method 1.2).
-TREND_SEARCH_VOLUME_CONFIDENCE = 0.60
+# Live source (method 1.3): change compared with other trades in the same city. Both
+# sides are rounded counts, so confidence is lower and small gaps are ignored.
+TREND_RELATIVE_CONFIDENCE = 0.50
+TREND_RELATIVE_GROWING_AT = 0.10
 # How a stored geography level reads to a person (Australia: admin1 = state).
 GRANULARITY_WORDS: dict[str, str] = {
     "suburb": "suburb",
@@ -83,6 +85,8 @@ class Normalised:
     inputs: dict[str, Any]
     headline: str
     notes: str | None = None
+    # One plain sentence stating the measurement, for the written analysis (06 §3).
+    detail: str | None = None
     method_version: str = settings.method_version
 
 
@@ -111,15 +115,43 @@ def _merge(payloads: list[dict[str, Any]]) -> dict[str, Any]:
     return merged
 
 
+def about(value: float) -> str:
+    """A count to two significant figures, since Google's counts are no finer: "11,000"."""
+    if value < 10:
+        return f"{value:.0f}"
+    size = 10 ** (math.floor(math.log10(value)) - 1)
+    return f"{round(value / size) * size:,}"
+
+
+def _percent(change: float) -> str:
+    """A change in plain words: "fell 19%", "rose 4%", "barely changed"."""
+    whole = round(abs(change) * 100)
+    if whole == 0:
+        return "barely changed"
+    return f"{'rose' if change > 0 else 'fell'} {whole}%"
+
+
 def unavailable(signal: SignalKey, reason: str) -> Normalised:
     """05 §6.1 rule 1: a missing signal is present with score None, never omitted."""
+    name = signal.value.replace("_", " ").capitalize()
+    if reason == NOT_CONNECTED:
+        return Normalised(
+            signal=signal,
+            score=None,
+            band=SignalBand.UNKNOWN,
+            confidence=0.0,
+            inputs={},
+            headline=f"{name} not measured yet",
+            notes="Not measured yet: Dvantora has no live source for this signal. "
+            "It is left out of the score.",
+        )
     return Normalised(
         signal=signal,
         score=None,
         band=SignalBand.UNKNOWN,
         confidence=0.0,
         inputs={},
-        headline=f"{signal.value.replace('_', ' ').capitalize()} unavailable",
+        headline=f"{name} unavailable",
         notes=f"Source unavailable during this run ({reason}); excluded from the score.",
     )
 
@@ -127,16 +159,39 @@ def unavailable(signal: SignalKey, reason: str) -> Normalised:
 def _demand(p: dict[str, Any]) -> Normalised:
     searches = float(p.get("monthly_searches", 0))
     score = _log_scale(searches, DEMAND_FLOOR, DEMAND_CEILING)
+    inputs: dict[str, Any] = {
+        "monthly_searches": searches,
+        "seasonality_index": p.get("seasonality_index"),
+    }
+    detail = notes = None
+    if p.get("measure") == "search_group":
+        counted = int(p["searches_counted"])
+        inputs.update(
+            searches_counted=counted, keyword_set_version=p.get("keyword_set_version")
+        )
+        detail = (
+            f"People make about {about(searches)} searches a month for this service here, "
+            f"across {counted} common ways of looking to hire someone."
+        )
+        notes = (
+            "Monthly average over the latest 12 months. Google rounds these counts, and "
+            "searches it treats as the same are counted once."
+        )
     return Normalised(
         signal=SignalKey.DEMAND,
         score=round(score, 2),
         band=_band(score),
         confidence=DEMAND_CONFIDENCE,
-        inputs={
-            "monthly_searches": searches,
-            "seasonality_index": p.get("seasonality_index"),
-        },
-        headline="Recurring service demand" if score >= 66 else "Moderate service demand",
+        inputs=inputs,
+        headline=(
+            "Recurring service demand"
+            if score >= 66
+            else "Moderate service demand"
+            if score >= 34
+            else "Low service demand"
+        ),
+        notes=notes,
+        detail=detail,
     )
 
 
@@ -208,6 +263,7 @@ def _advertising_slot_fill(p: dict[str, Any]) -> Normalised:
         inputs={"competition_index": int(ci), "ad_slot_fill": round(position, 3)},
         headline=headline,
         notes=notes,
+        detail=f"Advertisers fill about {int(ci)}% of the ad spots available on this search.",
     )
 
 
@@ -311,31 +367,44 @@ def _customer_value(p: dict[str, Any]) -> Normalised:
             "published_price_low": p.get("published_price_low"),
             "published_price_high": p.get("published_price_high"),
         },
-        headline="High average job values" if score >= 66 else "Moderate job values",
+        headline=(
+            "High average job values"
+            if score >= 66
+            else "Moderate job values"
+            if score >= 34
+            else "Lower job values"
+        ),
+        detail=(
+            f"Advertisers pay about ${cpc:,.0f} a click here, against ${basket:,.0f} for a "
+            "typical local trade. That suggests what a customer is worth, as an estimate."
+        ),
         notes=(
             "Estimated from advertiser bidding behaviour and published pricing, "
             "not a measured figure."
+            if p.get("published_price_low") is not None
+            else "Estimated from what advertisers pay per click, not a measured figure."
         ),
     )
 
 
 def _trends(p: dict[str, Any], market_granularity: str | None) -> Normalised:
-    search_volume = p.get("measure") == "search_volume_yoy"
-    if search_volume and p.get("yoy_slope") is None:
-        return unavailable(SignalKey.TRENDS, "no search-volume trend from Google Ads")
+    relative = p.get("measure") == "relative_yoy"
+    if relative and p.get("yoy_slope") is None:
+        return unavailable(SignalKey.TRENDS, "no search trend from Google Ads")
     slope = float(p.get("yoy_slope", 0.0))
     score = _clamp(VALUE_MIDPOINT + slope * TREND_SLOPE_GAIN)
 
-    if slope > TREND_GROWING_AT:
+    growing_at = TREND_RELATIVE_GROWING_AT if relative else TREND_GROWING_AT
+    if slope > growing_at:
         band = SignalBand.GROWING
-    elif slope < -TREND_GROWING_AT:
+    elif slope < -growing_at:
         band = SignalBand.DECLINING
     else:
         band = SignalBand.MODERATE
 
     measured_at = str(p.get("granularity", "unknown"))
     penalty = GRANULARITY_PENALTY.get(measured_at, 0.6)
-    base_confidence = TREND_SEARCH_VOLUME_CONFIDENCE if search_volume else TREND_CONFIDENCE
+    base_confidence = TREND_RELATIVE_CONFIDENCE if relative else TREND_CONFIDENCE
     confidence = round(base_confidence * penalty, 3)
 
     # Plain words for people; the stored code (e.g. "admin1") is kept in inputs.
@@ -348,8 +417,36 @@ def _trends(p: dict[str, Any], market_granularity: str | None) -> Normalised:
             f"({market_words}); confidence reduced."
         )
 
-    if search_volume:
-        notes += " Year-on-year change in Google search counts, which Google rounds."
+    inputs: dict[str, Any] = {"yoy_slope": slope, "granularity": measured_at}
+    if relative:
+        market_yoy = float(p["market_yoy"])
+        benchmark_yoy = float(p["benchmark_yoy"])
+        trades = int(p["benchmark_trades"])
+        inputs.update(
+            market_yoy=market_yoy, benchmark_yoy=benchmark_yoy, benchmark_trades=trades
+        )
+        detail = (
+            f"Searches {_percent(market_yoy)} in a year. The middle result for {trades} other "
+            f"local trades in the same city {_percent(benchmark_yoy)}."
+        )
+        notes += (
+            " Scored against other trades in the same city, because Google's counts move "
+            "for every trade at once. Google rounds these counts."
+        )
+        headline = {
+            SignalBand.GROWING: "Holding up better than other trades",
+            SignalBand.DECLINING: "Falling behind other trades",
+        }.get(band, "Moving in line with other trades")
+        return Normalised(
+            signal=SignalKey.TRENDS,
+            score=round(score, 2),
+            band=band,
+            confidence=confidence,
+            inputs=inputs,
+            headline=headline,
+            notes=notes,
+            detail=detail,
+        )
 
     if band is SignalBand.GROWING:
         headline = "Interest trending up"
@@ -363,7 +460,7 @@ def _trends(p: dict[str, Any], market_granularity: str | None) -> Normalised:
         score=round(score, 2),
         band=band,
         confidence=confidence,
-        inputs={"yoy_slope": slope, "granularity": measured_at},
+        inputs=inputs,
         headline=headline,
         notes=notes,
     )

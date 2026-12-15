@@ -23,8 +23,11 @@ def find_fresh_run(
     the vendor that collects it, e.g. {"demand": "google_ads"}. A recent run is
     only returned if none of its evidence for those signals came from a
     different vendor. This stops an example-data (fixture) run from being reused
-    when live data was expected. With no required sources, any recent run
-    qualifies (the original behaviour).
+    when live data was expected. With no required sources, any recent run from the
+    current scoring method qualifies.
+
+    A run scored by an older method is never reused: the two scores would not mean
+    the same thing.
     """
     required = required_sources or {}
     signals = list(required)
@@ -45,10 +48,20 @@ def find_fresh_run(
               WHERE e.run_id = r.id
                 AND e.vendor <> req.vendor
           )
+          AND NOT EXISTS (
+              SELECT 1 FROM signals s
+              WHERE s.run_id = r.id AND s.method_version <> %s
+          )
         ORDER BY r.completed_at DESC
         LIMIT 1
         """,
-        (market_id, settings.freshness_window_hours, signals, vendors),
+        (
+            market_id,
+            settings.freshness_window_hours,
+            signals,
+            vendors,
+            settings.method_version,
+        ),
     ).fetchone()
 
 

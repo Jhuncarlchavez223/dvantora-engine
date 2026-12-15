@@ -30,7 +30,7 @@ BRISBANE_PLUMBING = MarketRef(
 BASKET_CPCS = {
     "electrician": 30.0,
     "carpenter": 12.0,
-    "painter": 10.0,
+    "house painter": 10.0,
     "roofer": 25.0,
     "landscaper": 8.0,
     "house cleaning": 6.0,
@@ -75,7 +75,7 @@ def test_prices_trade_against_basket_median_in_one_request(monkeypatch):
     p = result.payload
     assert p["cpc"] == 52.48
     assert p["cpc_basket_median"] == statistics.median(BASKET_CPCS.values())
-    assert p["basket_version"] == "v1"
+    assert p["basket_version"] == "v2"
     assert p["basket_size"] == 11
 
 

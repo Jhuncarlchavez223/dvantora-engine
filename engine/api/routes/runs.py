@@ -283,6 +283,76 @@ def list_runs(limit: int = Query(default=20, le=100)) -> dict[str, Any]:
     }
 
 
+@router.get("/compare")
+def compare_markets(
+    service: str | None = Query(default=None),
+    location: str | None = Query(default=None),
+) -> dict[str, Any]:
+    """The newest comparable report per market, best score first (05 §8.1).
+
+    Only reports built without example data, and scored by the current method, can be
+    compared fairly. Anything else is left out.
+    """
+    with connection() as conn:
+        account = current_account(conn)
+        rows = conn.execute(
+            """
+            SELECT * FROM (
+                SELECT DISTINCT ON (r.market_id)
+                       r.id, r.completed_at, m.market_key,
+                       s.slug AS service_slug, s.display_name AS service_name,
+                       l.slug AS location_slug, l.display_name AS location_name,
+                       sc.opportunity_score, sc.verdict::text AS verdict, sc.confidence,
+                       (SELECT jsonb_object_agg(g.signal, jsonb_build_object(
+                                 'score', g.score, 'band', g.band, 'inputs', g.inputs))
+                          FROM signals g WHERE g.run_id = r.id) AS signals
+                FROM research_runs r
+                JOIN markets m ON m.id = r.market_id
+                JOIN services s ON s.id = m.service_id
+                JOIN locations l ON l.id = m.location_id
+                JOIN scores sc ON sc.run_id = r.id
+                WHERE r.requested_by = %(account)s
+                  AND r.status IN ('complete','partial')
+                  AND (%(service)s::text IS NULL OR s.slug = %(service)s)
+                  AND (%(location)s::text IS NULL OR l.slug = %(location)s)
+                  AND NOT EXISTS (SELECT 1 FROM evidence e
+                                   WHERE e.run_id = r.id AND e.vendor = 'fixture')
+                  AND NOT EXISTS (SELECT 1 FROM signals g
+                                   WHERE g.run_id = r.id AND g.method_version <> %(method)s)
+                ORDER BY r.market_id, r.completed_at DESC
+            ) latest
+            ORDER BY opportunity_score DESC, market_key
+            """,
+            {
+                "account": account["id"],
+                "service": service,
+                "location": location,
+                "method": settings.method_version,
+            },
+        ).fetchall()
+        conn.commit()
+
+    return {
+        "items": [
+            {
+                "run_id": str(r["id"]),
+                "market": {
+                    "market_key": r["market_key"],
+                    "service": {"slug": r["service_slug"], "display_name": r["service_name"]},
+                    "location": {"slug": r["location_slug"], "display_name": r["location_name"]},
+                },
+                "opportunity_score": float(r["opportunity_score"]),
+                "verdict": r["verdict"],
+                "confidence": float(r["confidence"]),
+                "completed_at": r["completed_at"].isoformat(),
+                "signals": r["signals"] or {},
+            }
+            for r in rows
+        ],
+        "method_version": settings.method_version,
+    }
+
+
 @router.get("/markets/{market_key}/runs")
 def market_history(market_key: str, limit: int = Query(default=20, le=100)) -> dict[str, Any]:
     with connection() as conn:

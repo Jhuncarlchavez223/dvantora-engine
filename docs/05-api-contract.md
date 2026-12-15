@@ -82,6 +82,8 @@ change. Clients switch on `code`, never on `message`.
 | `GET` | `/runs/{run_id}/evidence` | Evidence behind the report |
 | `POST` | `/runs/{run_id}/cancel` | Cancel a queued or running run |
 | `GET` | `/markets/{market_key}/runs` | History for one market |
+| `GET` | `/markets/supported` | Services and locations with a live data source |
+| `GET` | `/compare` | Newest comparable report per market, best score first |
 
 MVP scope only. No bulk endpoints, no public third-party API
 (`00-overview.md` §5).
@@ -340,13 +342,30 @@ Each item carries `run_id`, `market`, `status`, `opportunity_score`, `verdict`,
 
 ---
 
+### 8.1 `GET /compare`
+
+Optional filters `?service=` and `?location=` take slugs. Only reports that can be
+compared fairly are returned: no example data, and scored by the current
+`method_version`. Each item carries its score, verdict, confidence and the `score`,
+`band` and `inputs` of every signal.
+
+### 8.2 Additive report fields (2026-12-15)
+
+| Field | Meaning |
+|---|---|
+| `signals[].detail` | One plain sentence stating what was measured, or null |
+| `searches[]` | `keyword`, `monthly_searches`, `average_cpc` (AUD, or null) |
+| `budget` | The estimate in `04` §9, or null |
+
+---
+
 ## 9. Rate limiting and quota
 
 | Limit | Scope | Response |
 |---|---|---|
 | 60 requests/minute | Per token | `429 rate_limited`, `Retry-After` |
 | 1 active run per market | Global | `409 run_in_progress` |
-| `run_quota_month` | Per account | `429 quota_exceeded` |
+| `run_quota_month` | Per account; runs with trigger `system` do not count | `429 quota_exceeded` |
 | Queue depth ceiling | Global | `503 capacity` |
 
 Polling is exempt from the per-minute limit up to one request per 2 seconds per

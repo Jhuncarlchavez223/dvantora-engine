@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from engine.collectors.google_ads_taxonomy import GEO_TARGETS, SEARCH_GROUPS
 from engine.db import connection
 from engine.markets import resolver
 
@@ -32,6 +33,22 @@ def list_services() -> dict[str, Any]:
             "SELECT slug, display_name, anzsic_code FROM services WHERE is_active ORDER BY slug"
         ).fetchall()
     return {"items": rows}
+
+
+@router.get("/markets/supported")
+def supported_markets() -> dict[str, Any]:
+    """Services and places with a live data source. Any pair of them can be researched."""
+    with connection() as conn:
+        services = conn.execute(
+            "SELECT slug, display_name FROM services WHERE is_active AND slug = ANY(%s) "
+            "ORDER BY display_name",
+            (list(SEARCH_GROUPS),),
+        ).fetchall()
+        locations = conn.execute(
+            "SELECT slug, display_name FROM locations WHERE slug = ANY(%s) ORDER BY display_name",
+            (list(GEO_TARGETS),),
+        ).fetchall()
+    return {"services": services, "locations": locations}
 
 
 @router.post("/markets/resolve")
