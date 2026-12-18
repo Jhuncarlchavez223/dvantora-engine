@@ -90,6 +90,10 @@
     {% endif %}
 
     {% if report.searches %}
+      <p><a class="btn btn-ghost" href="/app/runs/{{ report.run_id }}/ad-plan">Draft an ad plan for this market</a></p>
+    {% endif %}
+
+    {% if report.searches %}
       <h2 class="dv-h2">What people search for</h2>
       <table class="dv-table">
         <thead><tr><th>Search</th><th>A month</th><th>Average cost per click</th></tr></thead>

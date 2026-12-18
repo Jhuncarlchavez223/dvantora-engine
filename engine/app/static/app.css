@@ -349,6 +349,7 @@
   color: var(--ink-2);
 }
 
+.dv-filters input,
 .dv-filters select {
   font: inherit;
   padding: 0.6rem 0.8rem;
@@ -426,4 +427,14 @@
   .dv-h2 {
     break-after: avoid;
   }
+}
+
+/* Ad plan: keywords as they're typed into Google Ads */
+.dv-report code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 0.9em;
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--r-sm);
+  background: var(--paper-raise);
+  overflow-wrap: anywhere;
 }

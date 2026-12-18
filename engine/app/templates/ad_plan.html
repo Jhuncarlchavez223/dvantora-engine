@@ -1,0 +1,165 @@
+{% extends "base.html" %}
+
+{% block title %}Ad plan: {{ report.market.service.display_name }} — {{ report.market.location.display_name }} · Dvantora{% endblock %}
+
+{% macro money(v) %}{% if v < 0 %}−{% endif %}${{ "{:,.0f}".format(v|abs) }}{% endmacro %}
+
+{% block content %}
+  <section class="dv-section dv-report">
+    <p class="eyebrow">Draft ad plan</p>
+    <h1 class="dv-title">{{ report.market.service.display_name }} — {{ report.market.location.display_name }}</h1>
+    <p>
+      A starting point for a Google Search campaign you set up and run in the business's own
+      Google Ads account. Built from <a href="/app/runs/{{ report.run_id }}/report">this market's report</a>{% if view.data_month %}, with searches averaged over the 12 months to {{ view.data_month }}{% endif %}.
+      Nothing here is live, and nothing is spent until a payment method is added in Google Ads.
+    </p>
+
+    {% if view.data_mode != "live" %}
+      <div class="dv-banner dv-banner--example" role="note">
+        <strong>Not real data.</strong> This report uses example data, so don't build a real
+        campaign from this plan.
+      </div>
+    {% endif %}
+
+    {% if plan.problems %}
+      {% for p in plan.problems %}<div class="dv-alert" role="note">{{ p }}</div>{% endfor %}
+    {% else %}
+
+    <h2 class="dv-h2">1. Settings</h2>
+    <ul class="dv-facts">
+      <li>Campaign type: <strong>Search</strong>, in Expert mode. Untick <strong>Display Network</strong> and <strong>Search Partners</strong>.</li>
+      <li>Location: <strong>{{ report.market.location.display_name }}</strong>{% if report.market.location.covers %}. {{ report.market.location.covers }}{% endif %}</li>
+      <li>Location option: <strong>Presence: people in or regularly in your included locations</strong>.</li>
+      <li>Ad schedule: only the hours someone answers the phone.</li>
+      <li>Conversion tracking: set up <strong>before</strong> the ads start. Count calls from the ads over 60 seconds, and calls and forms from the website.</li>
+    </ul>
+
+    <h2 class="dv-h2">2. Budget and bidding</h2>
+    {% if option %}
+      <p>
+        Google's forecast for a ${{ "{:,}".format(option.budget) }} monthly budget:
+        <strong>{{ option.clicks_low }} to {{ option.clicks_high }} clicks</strong>, with about
+        <strong>${{ "{:,}".format(option.expected_spend) }}</strong> spent{% if option.demand_limited %}, because
+        there aren't enough searches to spend it all{% endif %}.
+      </p>
+      <ul class="dv-facts">
+        {% if plan.daily_budget %}<li>Daily budget: <strong>about ${{ plan.daily_budget }}</strong>. {% if option.demand_limited %}More won't buy more clicks here.{% endif %}</li>{% endif %}
+        {% if plan.max_cpc %}<li>Bidding: <strong>Maximise clicks</strong>, with a maximum of <strong>${{ plan.max_cpc }} a click</strong>, a little above what these searches usually cost.</li>{% endif %}
+        <li>Once enough calls are recorded, switch to <strong>Maximise conversions</strong>, so Google looks for callers rather than clicks.</li>
+      </ul>
+      <p class="dv-note">
+        The forecast covers every search in the report. The starting ad groups below cover
+        {% if plan.starter_share is not none %}about {{ "%.0f"|format(plan.starter_share * 100) }}% of those searches{% else %}fewer searches{% endif %},
+        so expect fewer clicks than this at first. Clicks are visits, not customers, and none of this is a promise.
+      </p>
+    {% else %}
+      <p>Google gave no budget forecast for this market, so set a small budget and watch the first weeks closely.</p>
+      {% if plan.max_cpc %}<p>Bidding: <strong>Maximise clicks</strong>, with a maximum of <strong>${{ plan.max_cpc }} a click</strong>.</p>{% endif %}
+    {% endif %}
+
+    <h2 class="dv-h2">3. Ad groups to start with</h2>
+    <p class="dv-note">
+      <code>[square brackets]</code> is exact match: that search, or one Google treats as the same.
+      <code>"quotes"</code> is phrase match: searches with that meaning inside them.
+    </p>
+    {% for g in plan.groups %}
+      <h3 class="dv-h3">{{ g.name }}</h3>
+      <p>{{ g.why }}</p>
+      <table class="dv-table">
+        <thead><tr><th>Keyword</th><th>Searches a month</th><th>Average cost per click</th></tr></thead>
+        <tbody>
+          {% for k in g.keywords %}
+            <tr>
+              <td><code>{{ k.written }}</code></td>
+              <td>{% if k.monthly_searches %}{{ k.monthly_searches|about }}{% else %}Under 10{% endif %}</td>
+              <td>{% if k.average_cpc %}${{ "%.2f"|format(k.average_cpc) }}{% else %}Not available{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endfor %}
+
+    {% if plan.later %}
+      <h3 class="dv-h3">Add later</h3>
+      <p>
+        Real searches, but broader, dearer or about one particular job. Add them once you know
+        what a call is worth, and only for work the business wants.
+      </p>
+      <table class="dv-table">
+        <thead><tr><th>Search</th><th>Searches a month</th><th>Average cost per click</th></tr></thead>
+        <tbody>
+          {% for k in plan.later %}
+            <tr>
+              <td>{{ k.text }}</td>
+              <td>{{ k.monthly_searches|about }}</td>
+              <td>{% if k.average_cpc %}${{ "%.2f"|format(k.average_cpc) }}{% else %}Not available{% endif %}</td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    {% endif %}
+    {% if plan.left_out %}
+      <p class="dv-note">Left out, because Google counts almost nobody searching for them here: {{ plan.left_out|join(", ") }}.</p>
+    {% endif %}
+
+    <h2 class="dv-h2">4. Negative keywords</h2>
+    <p>Searches you never want to pay for. Add these at the start, then more from the search terms report each week:</p>
+    <p><code>{{ plan.negatives|join(", ") }}</code></p>
+
+    <h2 class="dv-h2">5. Headline ideas</h2>
+    <p>Google mixes up to 15 headlines of up to 30 characters each. Only use a claim that's true.</p>
+    <ul class="dv-facts">
+      {% for h in plan.headlines %}
+        <li><strong>{{ h.text }}</strong>{% if h.check %} <span class="dv-note">({{ h.check }})</span>{% endif %}</li>
+      {% endfor %}
+    </ul>
+
+    <h2 class="dv-h2" id="will-it-pay">6. Will it pay?</h2>
+    {% if option %}
+      <p>
+        Ask the business for these numbers, then check whether the ads would earn back more than
+        they cost. Use their answers, not guesses.
+      </p>
+      <form class="dv-filters" method="get" action="/app/runs/{{ report.run_id }}/ad-plan#will-it-pay">
+        <label>Profit on an average job ($)
+          <input name="profit" inputmode="decimal" value="{{ entered.profit }}" size="10">
+        </label>
+        <label>One call in every … clicks
+          <input name="calls" inputmode="decimal" value="{{ entered.calls }}" size="6">
+        </label>
+        <label>Calls that become paid jobs (%)
+          <input name="jobs" inputmode="decimal" value="{{ entered.jobs }}" size="6">
+        </label>
+        <label>Your monthly fee ($, optional)
+          <input name="fee" inputmode="decimal" value="{{ entered.fee }}" size="8">
+        </label>
+        <button class="btn btn-ghost" type="submit">Work it out</button>
+      </form>
+      {% if form_problem %}
+        <div class="dv-alert" role="alert">Fill in the first three boxes with numbers: a profit of at least $1, one call in every 1 to 1,000 clicks, and 1% to 100% of calls becoming jobs.</div>
+      {% endif %}
+      {% if outlooks %}
+        <table class="dv-table">
+          <thead><tr><th></th>{% for o in outlooks %}<th>{{ o.clicks }} clicks</th>{% endfor %}</tr></thead>
+          <tbody>
+            <tr><td>Calls</td>{% for o in outlooks %}<td>{{ "%.1f"|format(o.calls) }}</td>{% endfor %}</tr>
+            <tr><td>Paid jobs</td>{% for o in outlooks %}<td>{{ "%.1f"|format(o.jobs) }}</td>{% endfor %}</tr>
+            <tr><td>Profit from those jobs</td>{% for o in outlooks %}<td>{{ money(o.profit) }}</td>{% endfor %}</tr>
+            <tr><td>Paid to Google</td>{% for o in outlooks %}<td>−{{ money(o.ad_spend) }}</td>{% endfor %}</tr>
+            {% if outlooks[0].fee %}<tr><td>Your fee</td>{% for o in outlooks %}<td>−{{ money(o.fee) }}</td>{% endfor %}</tr>{% endif %}
+            <tr><td><strong>Left for the business</strong></td>{% for o in outlooks %}<td><strong>{{ money(o.left_over) }}</strong></td>{% endfor %}</tr>
+          </tbody>
+        </table>
+        <p class="dv-note">
+          One month, from Google's click forecast and the numbers entered above. A negative result
+          means the ads would cost the business more than they bring in at these numbers. Customers
+          who come back or recommend the business aren't counted.
+        </p>
+      {% endif %}
+    {% else %}
+      <p>Google gave no click forecast for this market, so this check can't be worked out.</p>
+    {% endif %}
+
+    {% endif %}
+  </section>
+{% endblock %}

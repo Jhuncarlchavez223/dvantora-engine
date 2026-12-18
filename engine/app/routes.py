@@ -24,6 +24,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 
+from engine import adplan
 from engine.api.deps import current_account
 from engine.api.routes.meta import source_status, supported_markets
 from engine.api.routes.runs import compare_markets as api_compare_markets
@@ -342,6 +343,74 @@ def report_page(request: Request, run_id: str) -> Response:
         request,
         "report.html",
         {"report": report, "view": _report_view(report)},
+    )
+
+
+def _number(value: str, low: float, high: float) -> float | None:
+    """A number typed into the ad plan's form, or None if it's blank or out of range."""
+    try:
+        number = float(value.replace(",", "").replace("$", "").strip())
+    except ValueError:
+        return None
+    return number if low <= number <= high else None
+
+
+@router.get("/app/runs/{run_id}/ad-plan", response_class=HTMLResponse)
+def ad_plan_page(
+    request: Request,
+    run_id: str,
+    profit: str = "",
+    calls: str = "",
+    jobs: str = "",
+    fee: str = "",
+) -> Response:
+    """A draft Search campaign from a finished report, with a will-it-pay check."""
+    try:
+        uuid.UUID(run_id)
+    except ValueError:
+        return _render_error(request, "That run doesn't exist.", 404)
+    try:
+        report = api_get_report(run_id)
+    except ApiError as exc:
+        if exc.code == "report_not_ready":
+            return RedirectResponse(f"/app/runs/{run_id}", status_code=303)
+        return _render_error(request, exc.message, exc.status_code)
+
+    plan = adplan.build(report)
+    entered = {"profit": profit, "calls": calls, "jobs": jobs, "fee": fee}
+    numbers = {
+        "profit": _number(profit, 1, 1_000_000),
+        "calls": _number(calls, 1, 1_000),  # one call in every N clicks
+        "jobs": _number(jobs, 1, 100),  # per cent of calls that become paid jobs
+        "fee": _number(fee, 0, 1_000_000) if fee.strip() else 0.0,
+    }
+    option = (plan.budget or {}).get("options", [None])[0] if plan.budget else None
+    outlooks = []
+    if option and None not in numbers.values():
+        for clicks in sorted({option["clicks_low"], option["clicks_high"]}):
+            outlooks.append(
+                adplan.will_it_pay(
+                    clicks,
+                    option["expected_spend"],
+                    1 / (numbers["calls"] or 1),
+                    (numbers["jobs"] or 0) / 100,
+                    numbers["profit"] or 0,
+                    numbers["fee"] or 0,
+                )
+            )
+    asked = any(v.strip() for v in entered.values())
+    return templates.TemplateResponse(
+        request,
+        "ad_plan.html",
+        {
+            "report": report,
+            "view": _report_view(report),
+            "plan": plan,
+            "option": option,
+            "entered": entered,
+            "outlooks": outlooks,
+            "form_problem": asked and not outlooks and option is not None,
+        },
     )
 
 
