@@ -27,6 +27,10 @@ GATE_EXPLANATIONS: dict[str, str] = {
         "Neither advertising activity nor customer value could be established, so there "
         "is no evidence this market monetises."
     ),
+    "G5_no_competition_evidence": (
+        "Competition was not measured, so there is no evidence yet that winning customers "
+        "here is affordable. Watch is the highest verdict this market can reach."
+    ),
     "G4_declining_trend": (
         "Interest in this market is declining, so Watch is the highest verdict it can reach."
     ),

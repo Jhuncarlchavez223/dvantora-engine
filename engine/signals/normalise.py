@@ -17,7 +17,7 @@ from typing import Any
 
 from engine.collectors.base import SOURCE_PROBLEMS
 from engine.config import settings
-from engine.enums import NOT_CONNECTED, SignalBand, SignalKey
+from engine.enums import NO_COUNT_FOR_TRADE, NOT_CONNECTED, SignalBand, SignalKey
 
 # --- 04 §4.1 demand ---------------------------------------------------------
 DEMAND_FLOOR = 100.0
@@ -44,6 +44,14 @@ ADVERTISING_SLOT_FILL_CONFIDENCE = 0.60
 
 # --- 04 §4.4 density --------------------------------------------------------
 DENSITY_CONFIDENCE = 0.80
+# Live source (method 1.6): ABS official counts, by state. A full count rather than a
+# sample, but of the whole state, not the city, so confidence is lower (07 §5.0).
+DENSITY_STATE_COUNT_CONFIDENCE = 0.60
+DENSITY_STATE_HEADLINES = {
+    SignalBand.HIGH: "More businesses than usual across {area}, for its population",
+    SignalBand.MODERATE: "About the usual number of businesses across {area}, for its population",
+    SignalBand.LOW: "Fewer businesses than usual across {area}, for its population",
+}
 DENSITY_HEADLINES = {
     SignalBand.HIGH: "More businesses than usual for a place this size",
     SignalBand.MODERATE: "About the usual number of businesses for a place this size",
@@ -147,6 +155,17 @@ def _missing(p: dict[str, Any], *figures: str) -> bool:
 def unavailable(signal: SignalKey, reason: str) -> Normalised:
     """05 §6.1 rule 1: a missing signal is present with score None, never omitted."""
     name = signal.value.replace("_", " ").capitalize()
+    if reason == NO_COUNT_FOR_TRADE:
+        return Normalised(
+            signal=signal,
+            score=None,
+            band=SignalBand.UNKNOWN,
+            confidence=0.0,
+            inputs={},
+            headline=f"{name} not measured for this trade",
+            notes="Not measured: the official business counts have no group for this trade. "
+            "It is left out of the score.",
+        )
     if reason == NOT_CONNECTED:
         return Normalised(
             signal=signal,
@@ -332,28 +351,50 @@ def _advertising(p: dict[str, Any]) -> Normalised:
 
 
 def _density(p: dict[str, Any], population: int | None) -> Normalised:
-    """Saturating, against what is usual for the trade (04 §4.4, method 1.5)."""
+    """Saturating, against what is usual for the trade (04 §4.4, methods 1.5 and 1.6).
+
+    A source that counts a wider area than the market (ABS counts are by state) sends that
+    area's population with its count, so the two always describe the same place.
+    """
     if _missing(p, "business_count", "typical_per_10k"):
         return unavailable(SignalKey.DENSITY, MISSING_FIGURE)
     count = float(p["business_count"])
     typical = float(p["typical_per_10k"])
+    population = p.get("population") or population
     if not population or typical <= 0:
         return unavailable(SignalKey.DENSITY, MISSING_FIGURE)
 
     per_10k = count / population * 10_000.0
     score = 100.0 * per_10k / (per_10k + typical)
     band = _band(score)
+    inputs: dict[str, Any] = {
+        "business_count": count,
+        "population": population,
+        "businesses_per_10k": round(per_10k, 3),
+        "typical_per_10k": round(typical, 3),
+    }
+    if p.get("measure") == "official_count":
+        area = p.get("area", "the state")
+        year = str(p.get("counts_date", ""))[:4]
+        return Normalised(
+            signal=SignalKey.DENSITY,
+            score=round(score, 2),
+            band=band,
+            confidence=DENSITY_STATE_COUNT_CONFIDENCE,
+            inputs={**inputs, "area": area, "counts_date": p.get("counts_date")},
+            headline=DENSITY_STATE_HEADLINES[band].format(area=area),
+            detail=f"{count:,.0f} businesses across {area} in June {year}: "
+            f"{per_10k:.1f} per 10,000 people, against {typical:.1f} across Australia.",
+            notes=f"Counted across all of {area}, not this city alone. Official counts "
+            "from the Australian Bureau of Statistics of businesses registered for GST, "
+            "sole traders included.",
+        )
     return Normalised(
         signal=SignalKey.DENSITY,
         score=round(score, 2),
         band=band,
         confidence=DENSITY_CONFIDENCE,
-        inputs={
-            "business_count": count,
-            "businesses_per_10k": round(per_10k, 3),
-            "typical_per_10k": round(typical, 3),
-            "rating_mean": p.get("rating_mean"),
-        },
+        inputs={**inputs, "rating_mean": p.get("rating_mean")},
         headline=DENSITY_HEADLINES[band],
         notes="Counts listed businesses, which is a sample and not every business in the area.",
     )

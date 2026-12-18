@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from engine.collectors.abs_counts import AbsBusinessCountsCollector
 from engine.collectors.base import Collector
 from engine.collectors.fixture import FixtureCollector
 from engine.collectors.google_ads_advertising import GoogleAdsAdvertisingCollector
@@ -24,6 +25,7 @@ def build_collectors() -> list[Collector]:
             SignalKey.CUSTOMER_VALUE: GoogleAdsCustomerValueCollector(),
             SignalKey.ADVERTISING: GoogleAdsAdvertisingCollector(),
             SignalKey.TRENDS: GoogleAdsTrendsCollector(),
+            SignalKey.DENSITY: AbsBusinessCountsCollector(),
         }
         # Signals with no live source: "live" reports them as not measured yet, and
         # "hybrid" (development only) fills them with labelled example data.

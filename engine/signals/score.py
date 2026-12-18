@@ -94,6 +94,13 @@ def _apply_gates(
         verdict = _cap(verdict, Verdict.WATCH)
         applied.append("G4_declining_trend")
 
+    # G5 — Competition is the cost side. Without it there is no evidence that entry is
+    # affordable, so a market can't be recommended for spend (04 §6, weights 1.1).
+    competition = by_signal.get(SignalKey.COMPETITION)
+    if competition is None or competition.score is None:
+        verdict = _cap(verdict, Verdict.WATCH)
+        applied.append("G5_no_competition_evidence")
+
     return verdict, tuple(applied)
 
 

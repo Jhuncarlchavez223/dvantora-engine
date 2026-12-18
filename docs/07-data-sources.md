@@ -196,10 +196,49 @@ This replaces the recommendation in §5.2, which came before the scraping rule i
 | Known weakness | Its own guide warns of duplicates and "a high junk rate"; Australian coverage is untested | Includes sole traders; small cells are altered for privacy | Service-area businesses: not stated | Scraped from Google, see §3.1 |
 | Account needed | No | No | Yes | Yes |
 
-**Recommended:** Overture for the city counts, with the ABS state counts as a check on whether
-Overture's share of real businesses is similar from place to place. Trial first: if the
-shares differ widely, the counts say more about listings than about businesses, and the
-source should not be connected.
+**Trial result (2026-12-15): Overture is not good enough. Do not connect it.** Release
+2026-11-18.0 was compared with ABS June 2025 counts, state by state, for the eight trades that
+have a matching ABS class. A partial list is usable only if it misses the same share everywhere.
+
+| Trade | Overture's share of official businesses, lowest to highest state | Order of states per head agrees? (+1 is perfect) |
+|---|---|---|
+| Plumbing | 12% to 20% | +0.60 |
+| Electrical | 12% to 20% | +0.14 |
+| Air conditioning | 24% to 59% | +0.67 |
+| Roofing | 23% to 41% | +0.64 |
+| House painting | 6% to 12% | +0.02 |
+| Carpentry | 3% to 7% | +0.43 |
+| Landscaping | 23% to 37% | -0.19 |
+| Pest control | 52% to 160% | +0.81 |
+
+Official plumbers per head differ by 1.6 times between states, while Overture's coverage of
+them differs by 1.8 times. The gaps in the list are as large as the thing being measured.
+Keeping only listings with confidence above 0.5 made seven of the eight rank worse or no
+better. Victoria has the most plumbing businesses per head officially, but is near the
+bottom in Overture.
+
+**Recommended instead:** the ABS counts themselves, scored and labelled at **state** level,
+with lower confidence because they are not city figures. They cover eight trades. Locksmiths
+have no class of their own, and the cleaning class is commercial cleaning, so both stay
+"not measured".
+
+**Connected 2026-12-18 (method 1.6).** `engine/collectors/abs_counts.py` reads
+`engine/collectors/data/abs_business_counts.json`, which `python -m engine.tools.abs_counts`
+builds from ABS 8165.0 data cube 2, table 1 ("operating at end of financial year", June
+2025) and ABS state populations at 30 June 2025. Totals only, no names, so nothing expires.
+ABS material is CC BY 4.0: reports name the source and link to it. Rebuild the file when
+the ABS publishes its next release, usually in December.
+
+| Trade | ANZSIC class |
+|---|---|
+| Plumbing | 3231 Plumbing services |
+| Electrical | 3232 Electrical services |
+| Air conditioning | 3233 Air conditioning and heating services |
+| Roofing | 3223 Roofing services |
+| Carpentry | 3242 Carpentry services |
+| Painting | 3244 Painting and decorating services |
+| Landscaping | 3291 Landscape construction services (garden maintenance, 7313, isn't included) |
+| Pest control | 7312 Building pest control services |
 
 - **Store totals only, never names.** This also settles the backup question in `02` §6.
 - Overture publishes monthly and keeps each release for at most 60 days, so a stored count

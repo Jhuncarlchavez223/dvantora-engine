@@ -1,0 +1,111 @@
+{
+  "source": "Australian Bureau of Statistics, Counts of Australian Businesses, including Entries and Exits, June 2021 to June 2025 (cat. 8165.0), data cube 2, table 1",
+  "source_url": "https://www.abs.gov.au/statistics/economy/business-indicators/counts-australian-businesses-including-entries-and-exits/jul2021-jun2025/8165DC02.xlsx",
+  "counts_date": "2025-06-30",
+  "counts_measure": "Operating at end of financial year, all employment sizes",
+  "population_source": "Australian Bureau of Statistics, estimated resident population by state, 30 June 2025",
+  "population_url": "https://data.api.abs.gov.au/rest/data/ABS,ABS_ANNUAL_ERP_ASGS2021/all?startPeriod=2025&endPeriod=2025&detail=dataonly",
+  "licence": "CC BY 4.0",
+  "anzsic_classes": {
+    "plumbing": 3231,
+    "electrical": 3232,
+    "air-conditioning": 3233,
+    "roofing": 3223,
+    "carpentry": 3242,
+    "painting": 3244,
+    "landscaping": 3291,
+    "pest-control": 7312
+  },
+  "populations": {
+    "NSW": 8592524,
+    "TAS": 576261,
+    "QLD": 5669764,
+    "WA": 3044382,
+    "SA": 1902665,
+    "NT": 264556,
+    "ACT": 484630,
+    "VIC": 7073859
+  },
+  "counts": {
+    "plumbing": {
+      "NSW": 10494,
+      "VIC": 9096,
+      "QLD": 5763,
+      "SA": 1794,
+      "WA": 3045,
+      "TAS": 545,
+      "NT": 256,
+      "ACT": 384
+    },
+    "electrical": {
+      "NSW": 16313,
+      "VIC": 11908,
+      "QLD": 10248,
+      "SA": 3087,
+      "WA": 4839,
+      "TAS": 872,
+      "NT": 393,
+      "ACT": 614
+    },
+    "air-conditioning": {
+      "NSW": 2791,
+      "VIC": 1583,
+      "QLD": 1549,
+      "SA": 461,
+      "WA": 810,
+      "TAS": 70,
+      "NT": 86,
+      "ACT": 131
+    },
+    "roofing": {
+      "NSW": 2328,
+      "VIC": 1265,
+      "QLD": 1443,
+      "SA": 372,
+      "WA": 599,
+      "TAS": 106,
+      "NT": 29,
+      "ACT": 98
+    },
+    "carpentry": {
+      "NSW": 19759,
+      "VIC": 14441,
+      "QLD": 10156,
+      "SA": 2896,
+      "WA": 4765,
+      "TAS": 836,
+      "NT": 288,
+      "ACT": 739
+    },
+    "painting": {
+      "NSW": 8242,
+      "VIC": 6831,
+      "QLD": 4635,
+      "SA": 1546,
+      "WA": 2069,
+      "TAS": 430,
+      "NT": 146,
+      "ACT": 458
+    },
+    "landscaping": {
+      "NSW": 5925,
+      "VIC": 5274,
+      "QLD": 3697,
+      "SA": 1410,
+      "WA": 2157,
+      "TAS": 346,
+      "NT": 128,
+      "ACT": 346
+    },
+    "pest-control": {
+      "NSW": 967,
+      "VIC": 430,
+      "QLD": 942,
+      "SA": 159,
+      "WA": 284,
+      "TAS": 43,
+      "NT": 25,
+      "ACT": 20
+    }
+  }
+}

@@ -33,7 +33,7 @@ from engine.collectors.google_ads_taxonomy import PLACE_COVERS
 from engine.config import settings
 from engine.db import Conn, connection, require
 from engine.enums import (
-    NOT_CONNECTED,
+    NOT_MEASURED,
     SIGNAL_STAGES,
     EvidenceStatus,
     RunStage,
@@ -57,6 +57,7 @@ def _market_ref(row: dict[str, Any]) -> MarketRef:
         location_slug=row["location_slug"],
         display_name=f"{row['service_name']} — {row['location_name']}",
         population=row["population"],
+        admin1=row.get("admin1"),
     )
 
 
@@ -66,7 +67,7 @@ def _load_run(conn: Conn, run_id: str) -> dict[str, Any] | None:
         SELECT r.*, m.market_key, m.id AS market_id,
                s.slug AS service_slug, s.display_name AS service_name,
                l.slug AS location_slug, l.display_name AS location_name,
-               l.granularity, l.population
+               l.granularity, l.population, l.admin1
         FROM research_runs r
         JOIN markets m ON m.id = r.market_id
         JOIN services s ON s.id = m.service_id
@@ -242,7 +243,7 @@ def _execute(conn: Conn, run_id: str) -> str:
                 conn,
                 run_id,
                 stage,
-                StageStatus.SKIPPED if reason == NOT_CONNECTED else StageStatus.FAILED,
+                StageStatus.SKIPPED if reason in NOT_MEASURED else StageStatus.FAILED,
                 reason,
                 detail,
             )

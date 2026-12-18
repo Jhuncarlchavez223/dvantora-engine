@@ -83,49 +83,53 @@ def _run(client, market=PLUMBING) -> str:
 
 def test_live_mode_never_uses_example_data(monkeypatch):
     monkeypatch.setattr(settings, "collector_mode", "live")
-    assert {c.vendor for c in build_collectors()} == {"google_ads", "none"}
+    assert {c.vendor for c in build_collectors()} == {"google_ads", "abs", "none"}
     assert live_sources() == {
         "demand": "google_ads",
         "customer_value": "google_ads",
         "advertising": "google_ads",
         "trends": "google_ads",
         "competition": "none",
-        "density": "none",
+        "density": "abs",
     }
 
 
-def test_live_report_scores_four_signals_and_names_the_other_two(client, live):
+def test_live_report_scores_five_signals_and_names_the_missing_one(client, live):
     run_id = _run(client)
     report = client.get(f"/api/v1/runs/{run_id}/report").json()
     by_signal = {s["signal"]: s for s in report["signals"]}
-    assert [k for k, s in by_signal.items() if s["score"] is None] == ["competition", "density"]
+    assert [k for k, s in by_signal.items() if s["score"] is None] == ["competition"]
     assert "Not measured yet" in by_signal["competition"]["notes"]
-    assert report["provenance"]["coverage"] == pytest.approx(0.65)
-    assert {s["vendor"] for s in report["provenance"]["sources"]} == {"google_ads"}
+    assert report["provenance"]["coverage"] == pytest.approx(0.80)
+    assert {s["vendor"] for s in report["provenance"]["sources"]} == {"google_ads", "abs"}
+    assert "Queensland" in by_signal["density"]["headline"]
     assert len(report["data_month"]) == 7  # "YYYY-MM"
     page = client.get(f"/app/runs/{run_id}/report").text
     assert "Newest month in Google" in page and "Averages over the 12 months to" in page
     caveats = " ".join(report["analysis"]["caveats"])
     assert "Competition was not measured" in caveats
-    assert "Business density was not measured" in caveats
+    assert "Business density was not measured" not in caveats
+    assert "Australian Bureau of Statistics" in page
 
 
-def test_pursue_is_out_of_reach_without_enough_evidence(client, live):
+def test_pursue_is_out_of_reach_without_competition(client, live):
+    """Five signals clear the evidence gate, but Competition is still missing."""
     report = client.get(f"/api/v1/runs/{_run(client)}/report").json()
-    assert report["score"]["confidence"] < 0.5
-    assert report["score"]["verdict"] != "pursue"
-    assert "G2_low_confidence" in report["provenance"]["gates_applied"]
+    assert report["score"]["opportunity_score"] >= 70
+    assert report["score"]["confidence"] >= 0.5
+    assert report["score"]["verdict"] == "watch"
+    assert report["provenance"]["gates_applied"] == ["G5_no_competition_evidence"]
 
 
 def test_unconnected_signals_show_as_not_measured_in_the_app(client, live):
     run_id = _run(client)
     run_page = client.get(f"/app/runs/{run_id}").text
-    assert run_page.count("not measured yet") == 2
+    assert run_page.count("not measured yet") == 1
     html = client.get(f"/app/runs/{run_id}/report").text
-    assert "Real data, 4 of 6 signals." in html
+    assert "Real data, 5 of 6 signals." in html
     assert "Example data" not in html
-    assert html.count("Not measured yet</span>") == 2
-    assert html.count("<td>Not measured yet</td>") == 2
+    assert html.count("Not measured yet</span>") == 1
+    assert html.count("<td>Not measured yet</td>") == 1
 
 
 def test_report_shows_searches_budget_and_chart(client, live):
@@ -354,7 +358,7 @@ def test_compare_ranks_live_markets_best_first(client, live):
     assert items[0]["opportunity_score"] > items[1]["opportunity_score"]
     html = client.get("/app/compare").text
     assert html.index("Plumbing, Brisbane, QLD") < html.index("Roofing, Sydney, NSW")
-    assert "4 of 6" in html
+    assert "5 of 6" in html
 
 
 def test_compare_filters_by_service_and_location(client, live):

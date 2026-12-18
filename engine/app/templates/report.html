@@ -171,11 +171,23 @@
 
     {% if report.businesses and report.businesses.aggregates %}
       <h2 class="dv-h2">Local businesses</h2>
+      {% set agg = report.businesses.aggregates %}
+      {% if agg.get("measure") == "official_count" %}
+      <ul class="dv-facts">
+        <li>Businesses across {{ agg.area }}: <strong>{{ "{:,}".format(agg.business_count) }}</strong></li>
+        <li>For every 10,000 people there: <strong>{{ "%.1f"|format(agg.business_count / agg.population * 10000) }}</strong></li>
+        <li>Across Australia: <strong>{{ "%.1f"|format(agg.typical_per_10k) }}</strong></li>
+      </ul>
+      <p class="dv-note">
+        A count for the whole {{ "territory" if agg.area.endswith("Territory") else "state" }}, not this city alone, at {{ agg.counts_date }}.
+        Source: <a href="{{ agg.source_url }}">{{ agg.source }}</a>, used under {{ agg.licence }}.
+        It counts businesses registered for GST, sole traders included, by the state of their main address.
+      </p>
+      {% else %}
       <p class="dv-note">
         Source: {{ view.density_source_labels|join(", ") if view.density_source_labels else "Unknown" }}.
         These are a sample of map listings, not a count of every business in the area.
       </p>
-      {% set agg = report.businesses.aggregates %}
       <ul class="dv-facts">
         {% if agg.get("business_count") is not none %}<li>Businesses in sample: <strong>{{ agg.business_count }}</strong></li>{% endif %}
         {% if agg.get("rating_mean") is not none %}<li>Average rating: <strong>{{ agg.rating_mean }}</strong></li>{% endif %}
@@ -191,6 +203,7 @@
           </tbody>
         </table>
         <p class="dv-note">Individual business details are removed after 30 days; the totals above are kept.</p>
+      {% endif %}
       {% endif %}
     {% endif %}
 

@@ -2,7 +2,7 @@
 
 **Status:** APPROVED (v1.0 starting priors) — 2026-08-27
 **Prerequisite reading:** `00-overview.md`, `02-data-model.md`, `07-data-sources.md`
-**Implements:** `weights_version = "1.0"`, `method_version = "1.5"` (1.1 added the live Advertising input in §4.3; 1.2 added a live Trends input, replaced in 1.3 before any use beyond testing; 1.3 measures Demand on a group of searches in §4.1 and Trends against other trades in §4.6, and moves the price basket to v2 in §4.5; 1.4 adds searches that name the place to Demand, Trends, Customer value and Advertising, and adds Darwin; 1.5 compares Business density with what is usual for the trade in §4.4; weights, thresholds and gates unchanged)
+**Implements:** `weights_version = "1.1"` (1.1 adds gate G5 in §6), `method_version = "1.6"` (1.1 added the live Advertising input in §4.3; 1.2 added a live Trends input, replaced in 1.3 before any use beyond testing; 1.3 measures Demand on a group of searches in §4.1 and Trends against other trades in §4.6, and moves the price basket to v2 in §4.5; 1.4 adds searches that name the place to Demand, Trends, Customer value and Advertising, and adds Darwin; 1.5 compares Business density with what is usual for the trade in §4.4; 1.6 gives Business density its first live source, official counts by state, in §4.4; weights and thresholds unchanged)
 
 This document defines how evidence becomes a number. It is the product.
 
@@ -229,6 +229,14 @@ Comparing like with like cancels much of that, but not a place that is listed wo
 
 Confidence 0.80 is a ceiling, to be set again for the source when one is connected.
 
+**Live source (method 1.6, 2026-12-18): ABS official counts, by state** (`07 §5.0`). The
+count is every business registered for GST in the trade's ANZSIC class, by the state of its
+main address, at 30 June 2025. `population` is the **state's**, sent with the count, so both
+describe the same place, and `typical_per_10k` is the same class across Australia. So a city
+is scored on its state: Darwin on the Northern Territory. Confidence **0.60**: a full count,
+not a sample, but of a wider area than the market. Locksmiths and house cleaning have no
+matching class and stay "not measured".
+
 ### 4.5 Customer value — logarithmic ratio, bounded
 
 ```
@@ -363,6 +371,7 @@ and surfaced in the report, so the reasoning is visible.
 | **G2** | Confidence gate | overall confidence < 0.50 | cap at Watch |
 | **G3** | Monetisation evidence | **both** advertising **and** customer value are materially absent | cap at Watch |
 | **G4** | Decline guard | trends band is `declining` | cap at Watch |
+| **G5** | Cost evidence | competition is absent | cap at Watch |
 
 **G1** — no volume, no business. Below the lower floor the market is not addressable
 and the number must not be allowed to imply otherwise.
@@ -381,6 +390,12 @@ numeric condition may be added in a later version.
 
 **G4** — a healthy snapshot of a shrinking market is a trap. Today's numbers describe
 a position that is eroding.
+
+**G5 — added in weights 1.1 (2026-12-18).** Competition is the cost side: whether winning
+customers is affordable at all. With Business density connected, five signals reach an
+overall confidence of 0.515, which clears G2 with Competition still missing. A Pursue there
+would recommend spending a client's money with no evidence on cost, so G5 holds it at Watch
+until Competition has a source. Like G3, it is about the absence of evidence, not a number.
 
 ---
 

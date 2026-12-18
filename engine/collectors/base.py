@@ -37,6 +37,8 @@ class MarketRef:
     location_slug: str
     display_name: str
     population: int | None = None
+    # State or territory code, such as "NT".
+    admin1: str | None = None
 
 
 @dataclass(frozen=True)

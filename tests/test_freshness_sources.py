@@ -53,6 +53,7 @@ def test_live_sources_names_google_ads_signals_in_hybrid_mode(monkeypatch):
         "customer_value": "google_ads",
         "advertising": "google_ads",
         "trends": "google_ads",
+        "density": "abs",
     }
 
 

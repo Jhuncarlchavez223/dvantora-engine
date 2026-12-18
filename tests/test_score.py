@@ -155,3 +155,15 @@ def test_gates_do_not_change_the_score():
     gated = compute(gated_inputs)
     assert gated.opportunity_score == ungated.opportunity_score
     assert gated.verdict is not ungated.verdict
+
+
+def test_g5_no_pursue_without_competition():
+    """Competition is the cost side: without it, spend can't be recommended (04 §6)."""
+    without = compute(
+        [n(s, 95.0) for s in SignalKey if s is not SignalKey.COMPETITION]
+        + [unavailable(SignalKey.COMPETITION, "not_connected")]
+    )
+    assert without.confidence >= 0.5  # G2 alone would have allowed Pursue
+    assert without.verdict is Verdict.WATCH
+    assert "G5_no_competition_evidence" in without.gates_applied
+    assert "G5_no_competition_evidence" not in compute(all_signals(95.0)).gates_applied

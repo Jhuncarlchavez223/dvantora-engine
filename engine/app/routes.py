@@ -79,6 +79,7 @@ VERDICT_LABELS: dict[str, str] = {"pursue": "Pursue", "watch": "Watch", "pass": 
 VENDOR_LABELS: dict[str, str] = {
     "fixture": "Example data",
     "google_ads": "Google Ads",
+    "abs": "Australian Bureau of Statistics",
 }
 
 # Statuses for which a report exists (02 §5).

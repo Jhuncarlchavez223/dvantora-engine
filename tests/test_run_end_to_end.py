@@ -58,7 +58,7 @@ def test_complete_run_produces_a_scored_report(client):
     assert len(report["signals"]) == 6  # all six, always
     assert all(s["score"] is not None for s in report["signals"])
     assert report["analysis"]["generator"] == "template"  # no LLM (ADR-0004)
-    assert report["provenance"]["weights_version"] == "1.0"
+    assert report["provenance"]["weights_version"] == "1.1"
     assert report["provenance"]["gates_applied"] == []  # nothing capped this verdict
     assert report["businesses"]["available"] is True
     assert report["businesses"]["expires_at"] is not None  # 30-day TTL (02 §6)

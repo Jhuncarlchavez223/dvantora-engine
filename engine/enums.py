@@ -104,3 +104,7 @@ ALL_STAGES: list[RunStage] = list(RunStage)
 
 # Why a signal is absent when no live source exists for it yet.
 NOT_CONNECTED = "not_connected"
+# Why it is absent when the source has no figure for this trade (locksmiths, cleaning).
+NO_COUNT_FOR_TRADE = "no_count_for_trade"
+# Absences that are expected, so the stage is skipped rather than failed.
+NOT_MEASURED = frozenset({NOT_CONNECTED, NO_COUNT_FOR_TRADE})
